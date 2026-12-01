@@ -23,6 +23,7 @@
 
 namespace crossdesk {
 
+#if 0
 namespace {
 
 void LogHttpError(const httplib::Result& result) {
@@ -105,8 +106,15 @@ void ConfigureLinuxCaCerts(httplib::Client* cli) {
 #endif
 
 }  // namespace
+#endif
 
 std::optional<VersionInfo> CheckUpdate() {
+  LOG_INFO("Official update check is disabled in this custom self-hosted build");
+  return std::nullopt;
+}
+
+#if 0
+std::optional<VersionInfo> CheckUpdateLegacyDisabled() {
   httplib::Client cli("https://version.crossdesk.cn");
 
   cli.set_connection_timeout(5);
@@ -178,5 +186,6 @@ std::optional<VersionInfo> CheckUpdate() {
     return std::nullopt;
   }
 }
+#endif
 
 }  // namespace crossdesk

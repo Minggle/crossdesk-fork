@@ -186,6 +186,16 @@ void VerifyPackage(const fs::path& file, const Artifact& artifact) {
 
 void DownloadPackage(const Artifact& artifact, const fs::path& destination,
                      std::atomic<int>& progress, const std::atomic<bool>& cancel) {
+  (void)artifact;
+  (void)destination;
+  (void)progress;
+  (void)cancel;
+  throw std::runtime_error("Official update download is disabled in this custom build");
+}
+
+#if 0
+void DownloadPackageLegacyDisabled(const Artifact& artifact, const fs::path& destination,
+                     std::atomic<int>& progress, const std::atomic<bool>& cancel) {
   httplib::Client client(kDownloadOrigin);
   client.set_connection_timeout(10);
   client.set_read_timeout(30);
@@ -216,6 +226,7 @@ void DownloadPackage(const Artifact& artifact, const fs::path& destination,
     throw std::runtime_error(cancel.load() ? "Update cancelled" : "Update download failed");
   VerifyPackage(destination, artifact);
 }
+#endif
 
 void CopyPackage(const fs::path& source, const fs::path& destination, const Artifact& artifact) {
   std::ifstream input(source, std::ios::binary);

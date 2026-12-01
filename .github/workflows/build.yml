@@ -3,14 +3,7 @@ name: Build and Release
 on:
   push:
     branches:
-      - "**"
-      - "!ci/linux-build-image"
-    tags:
-      - "*"
-      - "!ios-v*"
-      - "!android-v*"
-      - "!cli-v*"
-      - "!mcp-v*"
+      - "mcp"
   workflow_dispatch:
     inputs:
       desktop_version:

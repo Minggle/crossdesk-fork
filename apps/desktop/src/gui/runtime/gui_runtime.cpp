@@ -247,9 +247,42 @@ int GuiRuntime::CreateConnectionPeer() {
   std::string signal_server_ip;
   int signal_server_port;
 
+  if (!config_center_->IsSelfHosted()) {
+    // Custom self-hosted-only build: never auto-connect to any official server.
+    // Stay disconnected until the user explicitly configures and enables a
+    // self-hosted server in Settings.
+    strncpy(signal_server_ip_self_, config_center_->GetSignalServerHost().c_str(),
+            sizeof(signal_server_ip_self_) - 1);
+    signal_server_ip_self_[sizeof(signal_server_ip_self_) - 1] = '\0';
+    int signal_port = config_center_->GetSignalServerPort();
+    if (signal_port > 0) {
+      strncpy(signal_server_port_self_, std::to_string(signal_port).c_str(),
+              sizeof(signal_server_port_self_) - 1);
+      signal_server_port_self_[sizeof(signal_server_port_self_) - 1] = '\0';
+    } else {
+      signal_server_port_self_[0] = '\0';
+    }
+    params_.signal_server_ip[0] = '\0';
+    params_.signal_server_port = 0;
+    signal_connected_ = false;
+    device_presence_cache_.SetSignalConnected(false);
+    signal_status_ = MiniRtcSignalStatus::MiniRtcSignalClosed;
+    LOG_INFO("Self-hosted server not enabled; staying disconnected (official server disabled)");
+    return 0;
+  }
+
   if (config_center_->IsSelfHosted()) {
     signal_server_ip = config_center_->GetSignalServerHost();
     signal_server_port = config_center_->GetSignalServerPort();
+    if (signal_server_ip.empty() || signal_server_port < 1) {
+      params_.signal_server_ip[0] = '\0';
+      params_.signal_server_port = 0;
+      signal_connected_ = false;
+      device_presence_cache_.SetSignalConnected(false);
+      signal_status_ = MiniRtcSignalStatus::MiniRtcSignalClosed;
+      LOG_INFO("Self-hosted server address or port is empty; staying disconnected");
+      return 0;
+    }
 
     std::string current_self_hosted_ip = config_center_->GetSignalServerHost();
     bool use_cached_id = false;
