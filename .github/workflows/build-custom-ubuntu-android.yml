@@ -1,0 +1,121 @@
+name: Build Custom Ubuntu (amd64) + Android (arm64)
+
+on:
+  push:
+    branches:
+      - "custom/**"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  XMAKE_MIN_VERSION: "3.1.1"
+
+jobs:
+  prepare-version:
+    name: Resolve desktop version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Resolve desktop version
+        id: version
+        shell: bash
+        run: |
+          VERSION_REF="$(python3 scripts/version.py show desktop --field version)"
+          VERSION_BASE="${VERSION_REF#v}"
+          BUILD_DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
+          VERSION_NUM="v${VERSION_BASE}-${BUILD_DATE}"
+          echo "version=${VERSION_NUM}" >> "$GITHUB_OUTPUT"
+          echo "Desktop version: ${VERSION_NUM}"
+
+  build-ubuntu-amd64:
+    name: Build Ubuntu (amd64)
+    needs: prepare-version
+    runs-on: ubuntu-24.04
+    env:
+      LEGAL_VERSION: ${{ needs.prepare-version.outputs.version }}
+    container:
+      image: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
+      options: --user root
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Ensure minimum Xmake version
+        uses: ./.github/actions/ensure-xmake
+        with:
+          minimum-version: ${{ env.XMAKE_MIN_VERSION }}
+          cache-key: crossdesk/ubuntu20.04:buildenv-cuda12.6.3-gcc10-cmake3.31.6-pipewire0.3.48-xmake3.0.9-rust1.92.0
+
+      - name: Verify Linux build image
+        shell: bash
+        env:
+          EXPECTED_ARCH: amd64
+        run: bash docker/linux-build/verify-build-image.sh
+
+      - name: Ensure Linux desktop build dependencies
+        shell: bash
+        run: |
+          if ! pkg-config --exists dbus-1 fribidi libdrm fuse fuse3; then
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              libdbus-1-dev libfribidi-dev libdrm-dev libfuse-dev libfuse3-dev
+            rm -rf /var/lib/apt/lists/*
+          fi
+          if [[ ! -f /opt/crossdesk-pipewire-sdk/include/pipewire-0.3/pipewire/pipewire.h ||
+                ! -f /opt/crossdesk-pipewire-sdk/include/spa-0.2/spa/param/video/format-utils.h ]]; then
+            install-crossdesk-pipewire-sdk
+          fi
+          pkg-config --exists dbus-1 fribidi libdrm fuse fuse3
+
+      - name: Build CrossDesk
+        env:
+          CUDA_PATH: /usr/local/cuda
+          XMAKE_GLOBALDIR: /data
+        run: |
+          xmake f -v --CROSSDESK_VERSION=${LEGAL_VERSION} --USE_CUDA=true --USE_WAYLAND=true \
+            --cc=gcc-10 --cxx=g++-10 --root -y
+          xmake b -vy --root crossdesk
+
+      - name: Install Linux headless runtime dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends xvfb xfce4 dbus
+
+      - name: Package
+        run: |
+          chmod +x ./apps/desktop/scripts/linux/pkg_amd64.sh
+          ./apps/desktop/scripts/linux/pkg_amd64.sh ${LEGAL_VERSION}
+
+      - name: Stage Linux release artifacts
+        shell: bash
+        run: |
+          mkdir -p linux-artifacts
+          for PACKAGE in crossdesk crossdesk-virtual-desktop-xfce; do
+            FILE="${PACKAGE}-linux-amd64-${LEGAL_VERSION}.deb"
+            if [[ ! -s "${FILE}" ]]; then
+              echo "::error::Missing or empty Linux package: ${FILE}"
+              exit 1
+            fi
+            cp "${FILE}" linux-artifacts/
+          done
+
+      - name: Upload Ubuntu amd64 artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: crossdesk-custom-ubuntu-amd64-${{ env.LEGAL_VERSION }}
+          path: linux-artifacts/
+          if-no-files-found: error
+
+  build-android-arm64:
+    name: Build Android (arm64)
+    uses: ./.github/workflows/build-android.yml
+    permissions:
+      contents: read
