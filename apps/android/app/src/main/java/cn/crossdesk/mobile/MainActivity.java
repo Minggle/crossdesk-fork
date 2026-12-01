@@ -157,7 +157,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             pageHost.getViewTreeObserver().addOnGlobalLayoutListener(this::syncKeyboardCapture);
             pageHost.getViewTreeObserver().addOnGlobalFocusChangeListener((old, next) -> syncKeyboardCapture());
         }
-        preferences=getSharedPreferences("settings",MODE_PRIVATE);host=preferences.getString("host","api.crossdesk.cn");port=preferences.getInt("port",9099);
+        preferences=getSharedPreferences("settings",MODE_PRIVATE);host=preferences.getString("host","");if("api.crossdesk.cn".equalsIgnoreCase(host.trim())){host="";preferences.edit().putString("host","").apply();}port=preferences.getInt("port",9099);
         physicalKeyboard.setRightCtrlAsWin(preferences.getBoolean(RIGHT_CTRL_AS_WIN, false));
         physicalKeyboard.setAltCapsAsAltTab(preferences.getBoolean(ALT_CAPS_AS_ALT_TAB, false));
         recentPresence.sender=ids->{if(signaling!=null&&!signaling.isClosed())signaling.presenceRequest(ids);};
@@ -946,10 +946,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
 
     private void serverSettings(LinearLayout content) {
-        boolean custom = !host.equals("api.crossdesk.cn") || port != 9099;
+        boolean custom = !host.isEmpty();
         LinearLayout card = section(content, "", MobileUi.SETTINGS_CARD_RADIUS);
         String title = L10n.tr("服务器");
-        LinearLayout header = linkRow(card, title, custom ? L10n.tr("自定义") : L10n.tr("默认"));
+        LinearLayout header = linkRow(card, title, custom ? L10n.tr("自定义") : L10n.tr("未配置"));
         TextView detail = (TextView) header.getChildAt(1);
         TextView arrow = (TextView) header.getChildAt(2);
         arrow.setText("›");
@@ -984,7 +984,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         endpoint.setVisibility(custom ? View.VISIBLE : View.GONE);
         toggle.setOnCheckedChangeListener((button, checked) -> {
             endpoint.setVisibility(checked ? View.VISIBLE : View.GONE);
-            String value = checked ? L10n.tr("自定义") : L10n.tr("默认");
+            String value = checked ? L10n.tr("自定义") : L10n.tr("未配置");
             detail.setText(value);
             header.setContentDescription(title + "，" + value);
         });
@@ -1005,7 +1005,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             hideKeyboard();
             fields.setVisibility(View.GONE);
             arrow.setRotation(0);
-            boolean savedCustom = !host.equals("api.crossdesk.cn") || port != 9099;
+            boolean savedCustom = !host.isEmpty();
             toggle.setChecked(savedCustom);
             address.setText(savedCustom ? host : "");
             number.setText(savedCustom ? String.valueOf(port) : "");
@@ -1093,7 +1093,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         return new SegmentedControl(ui,titles,selected,enabled,changed);
     }
     private boolean saveNetworkSettings(boolean custom, EditText address, EditText number, EditText proxy, boolean full) {
-        String name = "api.crossdesk.cn";
+        String name = "";
         int value = 9099;
         if (custom) {
             name = address.getText().toString().trim();
@@ -1313,6 +1313,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private void ensureSignaling(){
         if(!foreground||!preferences.getBoolean("networkConsent",false))return;
+        if(host==null||host.trim().isEmpty()||port<1||port>65535){stopSignaling();return;}
         if(signaling!=null&&!signaling.isClosed()&&signalingServer.equals(serverKey())
                 && signaling.proxyRemoteSession == preferences.getBoolean(NativeSession.SESSION_PROXY_PREFERENCE, false)
                 && signaling.signalingProxy.equals(preferences.getString(NativeSession.PROXY_PREFERENCE, ""))) return;
@@ -1332,6 +1333,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         boolean connected=consent&&signalError.isEmpty()&&signalState==1;
         String label;int tint,background;
         if(!consent){label=L10n.tr("等待隐私授权");tint=0xFFB76A00;background=0xFFFFEBD2;}
+        else if(host==null||host.trim().isEmpty()){label=L10n.tr("未配置服务器");tint=0xFFB76A00;background=0xFFFFEBD2;}
         else if(!signalError.isEmpty()){label=signalError.contains("TLS")?L10n.tr("证书校验失败 · 点击重试"):L10n.tr("连接失败 · 点击重试");tint=RED;background=0xFFFFE8E6;}
         else if(connected){label=L10n.tr("已连接服务器");tint=GREEN;background=0xFFE5F4E8;}
         else if(signalState==7){label=L10n.tr("服务器升级中");tint=0xFFB76A00;background=0xFFFFEBD2;}

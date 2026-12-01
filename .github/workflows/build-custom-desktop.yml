@@ -1,9 +1,6 @@
 name: Build Custom Desktop (Win x64 + macOS arm64)
 
 on:
-  push:
-    branches:
-      - "custom/**"
   workflow_dispatch:
     inputs:
       desktop_version:
