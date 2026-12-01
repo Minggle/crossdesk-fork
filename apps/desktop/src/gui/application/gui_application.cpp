@@ -3873,7 +3873,14 @@ void GuiApplication::Tick() {
   HandleCredentialRecovery();
   if (!peer_ && (managed_host_frontend_ || IdConnectionsAllowed())) {
     signal_connection_indicator_.Reset();
-    CreateConnectionPeer();
+    if (config_center_->IsSelfHosted() &&
+        !config_center_->GetSignalServerHost().empty() &&
+        config_center_->GetSignalServerPort() > 0) {
+      CreateConnectionPeer();
+    } else {
+      signal_connected_ = false;
+      signal_status_ = MiniRtcSignalStatus::MiniRtcSignalClosed;
+    }
   }
   TickSignalReconnect();
 #if defined(__linux__) && !defined(__OHOS__)

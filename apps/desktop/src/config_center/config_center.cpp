@@ -1,6 +1,7 @@
 #include "config_center.h"
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <cstring>
@@ -280,6 +281,16 @@ int ConfigCenter::Load(LoadMode mode) {
     signal_server_host_ = signal_server_host_value;
   } else {
     signal_server_host_ = "";
+  }
+  {
+    std::string lower_host = signal_server_host_;
+    for (char& ch : lower_host) {
+      ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    if (lower_host == "api.crossdesk.cn") {
+      signal_server_host_.clear();
+      enable_self_hosted_ = false;
+    }
   }
   const char* signal_server_port_value =
       ini_->GetValue(section_, "signal_server_port", nullptr);

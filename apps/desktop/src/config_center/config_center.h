@@ -228,7 +228,7 @@ class ConfigCenter {
   mutable std::mutex proxy_mutex_;
   ProxySettings proxy_;
   std::string signal_server_host_ = "";
-  std::string signal_server_host_default_ = "api.crossdesk.cn";
+  std::string signal_server_host_default_ = "";
   int signal_server_port_ = 0;
   int server_port_default_ = 9099;
   bool enable_self_hosted_ = false;

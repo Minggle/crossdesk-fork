@@ -25,6 +25,7 @@
 
 namespace crossdesk {
 
+#if 0
 namespace {
 
 void LogHttpError(const httplib::Result& result) {
@@ -158,8 +159,21 @@ UpdateCheckResult ParseManifest(const std::string& body) {
 }
 
 }  // namespace
+#endif
 
 UpdateCheckResult CheckUpdateViaProxy(const HttpProxyRoute& proxy) {
+  (void)proxy;
+  LOG_INFO("Official update check is disabled in this custom self-hosted build");
+  return UpdateCheckError::Failed;
+}
+
+UpdateCheckResult CheckUpdate() {
+  LOG_INFO("Official update check is disabled in this custom self-hosted build");
+  return UpdateCheckError::Failed;
+}
+
+#if 0
+UpdateCheckResult CheckUpdateViaProxyLegacyDisabled(const HttpProxyRoute& proxy) {
   if (!proxy.valid) return UpdateCheckError::Failed;
   if (proxy.url.empty()) return CheckUpdate();
   std::string body;
@@ -174,7 +188,7 @@ UpdateCheckResult CheckUpdateViaProxy(const HttpProxyRoute& proxy) {
   return result.certificate_error ? UpdateCheckError::CertificateVerification : UpdateCheckError::Failed;
 }
 
-UpdateCheckResult CheckUpdate() {
+UpdateCheckResult CheckUpdateLegacyDisabled() {
   httplib::Client cli(std::string("https://") + kUpdateServerHost);
 
   cli.set_connection_timeout(5);
@@ -203,5 +217,6 @@ UpdateCheckResult CheckUpdate() {
   }
   return UpdateCheckError::Failed;
 }
+#endif
 
 }  // namespace crossdesk

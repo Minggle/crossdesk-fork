@@ -981,6 +981,10 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   }
 
   if (!exists) {
+    if (params_.signal_server_ip[0] == '\0' || params_.signal_server_port < 1) {
+      LOG_WARN("Cannot start remote session: no self-hosted server configured");
+      return -1;
+    }
     MiniRtcPeerPtr* peer_to_init = nullptr;
     std::string local_id;
 
