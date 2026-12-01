@@ -12,6 +12,7 @@
 #include <thread>
 
 namespace crossdesk::updater {
+#if 0
 namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
@@ -293,22 +294,16 @@ class Download {
   std::uint64_t completed_ = 0;
 };
 }  // namespace
+#endif
 
 void DownloadPackage(const Artifact& artifact, const fs::path& destination,
                      std::atomic<int>& progress, const std::atomic<bool>& cancel,
                      const HttpProxyRoute& proxy) {
-  if (!proxy.valid) throw std::runtime_error("Update proxy configuration unavailable");
-  if (!artifact.size || artifact.size > kMaxPackageSize ||
-      artifact.url != std::string(kDownloadOrigin) + "/" + artifact.filename)
-    throw std::runtime_error("Invalid update request");
-  if (!InitializeCurl()) throw std::runtime_error("Cannot initialize update download");
-  const auto deadline = Clock::now() + kTimeout;
-  const auto run = [&](bool ranges) {
-    return Download(artifact, proxy, progress, cancel, deadline).Run(destination, ranges);
-  };
-  if (artifact.size <= kMiB || !run(true)) run(false);
-  if (cancel) throw std::runtime_error("Update cancelled");
-  VerifyPackage(destination, artifact);
-  progress = 100;
+  (void)artifact;
+  (void)destination;
+  (void)progress;
+  (void)cancel;
+  (void)proxy;
+  throw std::runtime_error("Official update download is disabled in this custom build");
 }
 }  // namespace crossdesk::updater

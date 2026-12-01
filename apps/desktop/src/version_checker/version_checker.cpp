@@ -26,6 +26,7 @@
 
 namespace crossdesk {
 
+#if 0
 namespace {
 
 using namespace std::chrono_literals;
@@ -188,49 +189,17 @@ UpdateCheckResult ParseManifest(const std::string& body) {
 }
 
 }  // namespace
-
-UpdateCheckResult CheckUpdateViaProxy(const HttpProxyRoute& proxy) {
-  if (!proxy.valid || !InitializeCurl()) return UpdateCheckError::Failed;
-  using Clock = std::chrono::steady_clock;
-  const auto url = std::string("https://") + kUpdateServerHost + "/version.json";
-  // Give a stalled connection one fresh attempt within the original budget.
-  // Both attempts use the same route, including an explicitly selected proxy.
-  const auto deadline = Clock::now() + 15s;
-  for (int attempt = 1; attempt <= 2; ++attempt) {
-    const auto remaining =
-        std::chrono::duration_cast<std::chrono::seconds>(deadline - Clock::now());
-    if (remaining < 1s) break;
-    const auto timeout = attempt == 1 ? 8s : remaining;
-    // Discard any incomplete body before retrying on a new connection.
-    std::string body;
-    auto request = MakeHttpsRequest(proxy, url, true, static_cast<long>(timeout.count()));
-    auto* c = request.get();
-    if (!c || curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, AppendManifest) != CURLE_OK ||
-        curl_easy_setopt(c, CURLOPT_WRITEDATA, &body) != CURLE_OK) {
-      LOG_WARN("Cannot configure version.json request");
-      return UpdateCheckError::Failed;
-    }
-#if defined(__linux__) && !defined(__OHOS__)
-    if (!ConfigureLinuxCaCerts(c)) return UpdateCheckError::CertificateVerification;
 #endif
 
-    const auto code = curl_easy_perform(c);
-    long status = 0;
-    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
-    if (code == CURLE_OK && status == 200) return ParseManifest(body);
-
-    LogRequestFailure(c, attempt, code, status, body.size());
-    if (code == CURLE_PEER_FAILED_VERIFICATION || code == CURLE_SSL_CACERT_BADFILE) {
-      return UpdateCheckError::CertificateVerification;
-    }
-    curl_off_t retry_after = 0;
-    curl_easy_getinfo(c, CURLINFO_RETRY_AFTER, &retry_after);
-    if (attempt == 2 || retry_after > 0 || !CanRetryVersionRequest(code, status)) break;
-    std::this_thread::sleep_for(250ms);
-  }
+UpdateCheckResult CheckUpdateViaProxy(const HttpProxyRoute& proxy) {
+  (void)proxy;
+  LOG_INFO("Official update check is disabled in this custom self-hosted build");
   return UpdateCheckError::Failed;
 }
 
-UpdateCheckResult CheckUpdate() { return CheckUpdateViaProxy({}); }
+UpdateCheckResult CheckUpdate() {
+  LOG_INFO("Official update check is disabled in this custom self-hosted build");
+  return UpdateCheckError::Failed;
+}
 
 }  // namespace crossdesk
