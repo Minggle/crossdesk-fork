@@ -21,6 +21,7 @@
 #include "controller_protocol.h"
 #include <mobile_game_input.h>
 #include "mobile_direct_connection.h"
+#include "account_device_login.h"
 #include "../../../libs/controller/include/mobile_device_trust.h"
 #include "file_transfer_session.h"
 #include "latest_frame_worker.h"
@@ -61,6 +62,7 @@ struct Session {
   CallbackContext identity_context{this, false}, controller_context{this, true};
   std::string host, log_path, identity_login, controller_login, remote;
   std::unique_ptr<mobile_controller::DeviceTrustIdentity> trust;
+  mobile_controller::AccountDeviceLogin identity_account_login, controller_account_login;
   int port;
   std::atomic<bool> stopping{false};
   std::atomic<uint64_t> signal_generation{0};
@@ -196,6 +198,7 @@ void SignalMessage(const char* data, size_t size, void* user) {
     return;
   }
   if (type == "announcements" || type == "announcements_changed") ctx->owner->Event(8, data, size);
+  else if (type == "account_response") ctx->owner->Event(12, data, size);
   else if (type == "presence" || type == "presence_update") {
     message["generation"] = generation;
     ctx->owner->Event(9, message);
@@ -313,6 +316,14 @@ MiniRtcParams Parameters(Session* s, bool controller) {
   p.video_degradation_preference = MiniRtcVideoDegradationPreference::Balanced;
   p.on_signal_status = Signal; p.on_connection_status = Connection;
   p.on_signal_message = SignalMessage;
+  p.on_signal_exchange = [](MiniRtcSignalExchangeStage stage, const char* data, size_t size,
+      char* response, size_t capacity, void* user) -> int {
+    auto* ctx = static_cast<CallbackContext*>(user);
+    auto* owner = ctx->owner;
+    if (!owner->trust) return -1;
+    auto& login = ctx->controller ? owner->controller_account_login : owner->identity_account_login;
+    return login.Exchange(stage, data, size, response, capacity, *owner->trust);
+  };
   p.on_net_status_report = Network; p.on_receive_data_buffer = Data;
   p.on_receive_video_frame = Video; p.on_receive_audio_buffer = Audio;
   p.user_id = (controller ? s->controller_login : s->identity_login).c_str();
@@ -592,7 +603,8 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nAnnouncementRequest)(
   if (env->ExceptionCheck()) return false;
   auto message = json::parse(bytes, nullptr, false);
   if (!message.is_object() || !message.contains("type") ||
-      !message["type"].is_string() || message["type"] != "announcements_list") return false;
+      !message["type"].is_string() ||
+      (message["type"] != "announcements_list" && message["type"] != "account_request")) return false;
   return MiniRtcSendSignalMessage(s->identity, bytes.data(), bytes.size()) == 0;
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPresenceRequest)(

@@ -29,6 +29,7 @@
 #include "runtime/disconnect_lock_policy.h"
 #include "runtime/display_resolution_restoration.h"
 #include "runtime/announcement_inbox.h"
+#include "runtime/account_client.h"
 #include "runtime/peer_event_handler.h"
 #include "runtime/peer_transport.h"
 #include "runtime/privacy_session_policy.h"
@@ -275,6 +276,7 @@ class GuiRuntime : protected gui_detail::GuiState {
 #endif
   }
   AnnouncementInbox announcements_;
+  AccountClient account_;
   PrivacySessionPolicy privacy_sessions_;
   DisconnectLockPolicy disconnect_lock_;
   std::mutex privacy_commands_mutex_;

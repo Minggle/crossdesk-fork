@@ -38,6 +38,8 @@ final class NativeSession implements AutoCloseable {
         default void presence(JSONObject message) { }
         default void announcement(JSONObject message) { }
         default void announcementFailed(String requestId) { }
+        default void account(JSONObject message) { }
+        default void accountFailed(String requestId) { }
         default void hostKeyChanged(String expected, String observed) { ended(L10n.tr("直连证书无效")); }
         default void passwordRejected() { ended(L10n.tr("远端密码错误")); }
     }
@@ -279,6 +281,7 @@ final class NativeSession implements AutoCloseable {
                     ui(() -> listener.videoSize(width, height));
                 } else if (type == 7) networkStatistics.receive(new RemoteNetworkStatistics.Report(event),RemoteNetworkStatistics.now());
                 else if (type == 8 && signalReady) ui(() -> listener.announcement(event));
+                else if (type == 12 && signalReady) ui(() -> listener.account(event));
                 else if (type == 9 && signalReady && presenceRequested) {
                     long generation=event.optLong("generation");
                     if(generation==signalGeneration)ui(()->{if(generation==signalGeneration)listener.presence(event);});
@@ -313,6 +316,10 @@ final class NativeSession implements AutoCloseable {
     void announcementRequest(JSONObject request,String requestId){
         byte[] bytes=request.toString().getBytes(StandardCharsets.UTF_8);
         execute(()->{if(!signalReady||identity.isEmpty()||!nAnnouncementRequest(handle,bytes))ui(()->listener.announcementFailed(requestId));});
+    }
+    void accountRequest(JSONObject request,String requestId){
+        byte[] bytes=request.toString().getBytes(StandardCharsets.UTF_8);
+        execute(()->{if(!signalReady||identity.isEmpty()||!nAnnouncementRequest(handle,bytes))ui(()->listener.accountFailed(requestId));});
     }
     void presenceRequest(JSONArray ids){
         // Own the caller's list before crossing to the serialized RTC executor.

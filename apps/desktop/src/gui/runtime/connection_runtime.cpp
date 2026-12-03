@@ -725,10 +725,13 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         // The recreated session starts with an empty password; callers that
         // pass none expect the one stored by the previous attempt to be reused.
         const bool keep_stored_password = !password || !*password;
+        const bool stored_ticket =
+            std::string_view(stale->remote_password_).rfind("cdat_", 0) == 0;
         pending_reconnects_[remote_id] = {
-            keep_stored_password ? std::string(stale->remote_password_)
-                                 : std::string(password),
-            remember_password, background};
+            keep_stored_password && !stored_ticket
+                ? std::string(stale->remote_password_)
+                : (password ? std::string(password) : std::string{}),
+            remember_password && !stored_ticket, background};
         CloseRemoteSession(stale);
         LOG_INFO("Reconnecting after terminal peer status {}",
                  static_cast<int>(status));
@@ -820,7 +823,8 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   if (!props->connection_established_) {
     if (!background) show_connection_status_window_ = true;
 
-    props->remember_password_ = remember_password;
+    const bool account_ticket = password && std::string_view(password).rfind("cdat_", 0) == 0;
+    props->remember_password_ = remember_password && !account_ticket;
     if (password && *password &&
         strcmp(password, props->remote_password_) != 0) {
       strncpy(props->remote_password_, password,

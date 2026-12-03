@@ -742,6 +742,7 @@ export component MainWindow inherits Window {
     callback open-announcement-link(string);
     callback delete-announcement(string, string);
     callback refresh-announcements;
+    callback open-account;
     callback read-all-announcements;
     callback load-more-announcements;
     in property <bool> update-available: false;
@@ -2411,6 +2412,13 @@ export component MainWindow inherits Window {
         application-menu-content := VerticalLayout {
             padding: 6px;
             spacing: 0px;
+            SettingsButton {
+                text: "我的设备 / 账号";
+                width: parent.width - 12px;
+                quiet: true;
+                align-left: true;
+                clicked => { root.menu-open = false; root.open-account(); }
+            }
             menu-settings := Rectangle {
                 height: 30px;
                 background: settings-touch.pressed ? WorkbenchStyle.pressed-surface

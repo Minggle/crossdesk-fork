@@ -261,7 +261,7 @@ void GuiApplication::TickLocalHost() {
           const auto type = request.is_object() ? request.value("type", Json{}) : Json{};
           // Authentication, credential changes and connection ownership stay
           // exclusively in the persistent host's own signaling exchange.
-          if (peer_ && (type == "recent_connections_presence" || type == "announcements_list"))
+          if (peer_ && (type == "recent_connections_presence" || type == "announcements_list" || type == "account_request"))
             MiniRtcSendSignalMessage(peer_, text.data(), text.size());
         } else if (op == "password") {
           if (!RequestPasswordChange(message.at("password").get<std::string>()))

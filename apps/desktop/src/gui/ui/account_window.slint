@@ -1,0 +1,126 @@
+import { Button, LineEdit, CheckBox, ScrollView } from "std-widgets.slint";
+import { WorkbenchStyle } from "workbench_controls.slint";
+
+export struct AccountDevice {
+    device-id: string,
+    label: string,
+    platform: string,
+    online: bool,
+    local: bool,
+}
+
+export component AccountWindow inherits Window {
+    title: "CrossDesk · 我的设备";
+    preferred-width: 700px; preferred-height: 620px;
+    min-width: 580px; min-height: 520px;
+    background: #f5f7fb;
+    in property <string> username;
+    in property <string> server;
+    in property <string> local-id;
+    in property <bool> connected;
+    in property <bool> busy;
+    in property <string> message;
+    in property <bool> message-is-error: true;
+    in property <[AccountDevice]> devices;
+    in-out property <bool> remember;
+    private property <bool> registering: false;
+    private property <string> password-confirmation;
+    private property <string> editing-id;
+    private property <string> removing-id;
+    private property <bool> changing-password: false;
+    callback authenticate(string, string, bool);
+    callback action(string, string, string, string);
+
+    VerticalLayout {
+        padding: 24px; spacing: 16px;
+        HorizontalLayout {
+            VerticalLayout {
+                Text { text: root.username == "" ? "登录 CrossDesk" : "我的设备"; font-size: 24px; font-weight: 700; color: #18263c; }
+                Text { text: root.server == "" ? "请先在设置中配置自建服务器" : root.server; color: #607086; font-size: 12px; overflow: elide; }
+            }
+            if root.username != "": Button { text: root.username + " · 退出"; enabled: root.connected && !root.busy; clicked => { root.editing-id = ""; root.removing-id = ""; root.changing-password = false; root.action("logout", "", "", ""); } }
+        }
+        if !root.connected: Text { text: "服务器未连接，连接恢复后可继续使用账号。"; color: #a25b12; wrap: word-wrap; }
+        Text {
+            text: root.busy ? "正在处理…" : root.message;
+            color: root.busy ? #486ba4 : (root.message-is-error ? #b33838 : #238050);
+            min-height: 20px;
+            wrap: word-wrap;
+        }
+        if root.username == "": VerticalLayout {
+            spacing: 14px; padding-left: 64px; padding-right: 64px;
+            Text { text: root.registering ? "创建账号，在多台设备之间同步设备列表" : "登录后可选择关联设备，随时远程连接"; wrap: word-wrap; color: #607086; }
+            login-name := LineEdit { placeholder-text: "用户名（3–32 位字母、数字、._-）"; enabled: !root.busy; }
+            login-password := LineEdit { placeholder-text: "密码（10–128 字节）"; input-type: password; enabled: !root.busy; }
+            if root.registering: LineEdit { text <=> root.password-confirmation; placeholder-text: "确认密码"; input-type: password; enabled: !root.busy; }
+            CheckBox { text: "记住登录"; checked <=> root.remember; enabled: !root.busy; }
+            Button {
+                text: root.registering ? "注册并登录" : "登录";
+                enabled: root.connected && !root.busy && login-name.text != "" && login-password.text != "" && (!root.registering || login-password.text == root.password-confirmation);
+                clicked => {
+                    root.authenticate(login-name.text, login-password.text, root.registering);
+                    login-password.text = ""; root.password-confirmation = "";
+                }
+            }
+            Button { text: root.registering ? "已有账号，去登录" : "没有账号，创建账号"; enabled: !root.busy; clicked => { root.registering = !root.registering; login-password.text = ""; root.password-confirmation = ""; } }
+            Text { text: "账号仅用于当前自建服务器。登录不会自动关联本机。"; color: #607086; wrap: word-wrap; font-size: 12px; }
+            Rectangle { vertical-stretch: 1; }
+        }
+        if root.username != "": VerticalLayout {
+            spacing: 12px;
+            HorizontalLayout {
+                Button { text: "关联本机 " + root.local-id; enabled: root.connected && !root.busy && root.local-id != ""; clicked => { root.action("bind", root.local-id, "", ""); } }
+                Button { text: "刷新"; enabled: root.connected && !root.busy; clicked => { root.action("list", "", "", ""); } }
+                Button { text: "修改密码"; enabled: !root.busy; clicked => { root.changing-password = !root.changing-password; } }
+            }
+            HorizontalLayout {
+                add-id := LineEdit { placeholder-text: "设备 ID"; enabled: !root.busy; }
+                add-password := LineEdit { placeholder-text: "设备连接密码"; input-type: password; enabled: !root.busy; }
+                Button { text: "关联设备"; enabled: root.connected && !root.busy && add-id.text != "" && add-password.text != ""; clicked => { root.action("bind", add-id.text, add-password.text, ""); add-password.text = ""; } }
+            }
+            if root.changing-password: VerticalLayout {
+                HorizontalLayout {
+                    old-password := LineEdit { placeholder-text: "当前账号密码"; input-type: password; }
+                    new-password := LineEdit { placeholder-text: "新密码（至少 10 字节）"; input-type: password; }
+                    Button { text: "确认修改"; enabled: root.connected && !root.busy && old-password.text != "" && new-password.text != ""; clicked => { root.action("password", "", old-password.text, new-password.text); old-password.text = ""; new-password.text = ""; root.changing-password = false; } }
+                }
+                Text { text: "修改后所有设备上的账号登录都会失效，请重新登录。"; color: #607086; font-size: 12px; }
+            }
+            if root.devices.length == 0: Text { text: "还没有关联设备。可关联本机，或输入另一台电脑的 ID 和连接密码。"; wrap: word-wrap; color: #607086; }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 0px; spacing: 8px;
+                    for device in root.devices: Rectangle {
+                        background: white; border-radius: 10px;
+                        height: row.preferred-height;
+                        row := VerticalLayout {
+                            padding: 14px; spacing: 8px;
+                            HorizontalLayout {
+                                VerticalLayout {
+                                    Text { text: (device.label == "" ? device.device-id : device.label) + (device.local && device.label != "本机" ? " · 本机" : ""); font-weight: 600; color: #18263c; overflow: elide; }
+                                    Text { text: device.device-id + " · " + device.platform + " · " + (device.online ? "在线" : "离线"); font-size: 12px; color: device.online ? #238050 : #718096; }
+                                }
+                                Button { text: "连接"; enabled: root.connected && !root.busy && device.online && !device.local; clicked => { root.action("connect", device.device-id, "", ""); } }
+                                Button { text: "备注"; enabled: !root.busy; clicked => { root.removing-id = ""; root.editing-id = device.device-id; } }
+                                Button { text: "解绑"; enabled: !root.busy; clicked => { root.editing-id = ""; root.removing-id = device.device-id; } }
+                            }
+                            if root.editing-id == device.device-id: HorizontalLayout {
+                                label-edit := LineEdit { text: device.label; placeholder-text: "设备备注"; }
+                                Button { text: "保存"; enabled: root.connected && !root.busy; clicked => { root.action("rename", device.device-id, "", label-edit.text); root.editing-id = ""; } }
+                                Button { text: "取消"; clicked => { root.editing-id = ""; } }
+                            }
+                            if root.removing-id == device.device-id: VerticalLayout {
+                                Text { text: "解绑后不能通过账号发起新连接。已建立的远控不会自动断开。"; wrap: word-wrap; color: #a25b12; font-size: 12px; }
+                                HorizontalLayout {
+                                    Button { text: "确认解绑"; enabled: root.connected && !root.busy; clicked => { root.action("unbind", device.device-id, "", ""); root.removing-id = ""; } }
+                                    Button { text: "取消"; clicked => { root.removing-id = ""; } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

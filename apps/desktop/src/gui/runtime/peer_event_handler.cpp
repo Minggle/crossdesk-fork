@@ -123,9 +123,13 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
 #ifdef _WIN32
   if (runtime->unattended_host_ && runtime->local_host_ &&
       (type == "presence" || type == "presence_update" ||
-       type == "announcements" || type == "announcements_changed"))
+       type == "announcements" || type == "announcements_changed" || type == "account_response"))
     runtime->local_host_->Send({{"op", "signal"}, {"message", s}});
 #endif
+  if (type == "account_response") {
+    runtime->account_.Receive(j);
+    return;
+  }
   if (type == "join_delivery") {
     const auto props = runtime->FindRemoteSession(j.value("transmission_id", ""));
     if (props && !props->closing_) props->connection_auth_.Delivery(j.value("status", "") == "received");
@@ -135,7 +139,11 @@ void PeerEventHandler::OnSignalMessage(const char* message, size_t size,
       j["status"] == "failed" && j.contains("transmission_id") &&
       j["transmission_id"].is_string()) {
     const auto props = runtime->FindRemoteSession(j["transmission_id"].get<std::string>());
-    if (props && !props->closing_) props->connection_auth_.Rejected(j);
+    if (props && !props->closing_) {
+      if (std::string_view(props->remote_password_).rfind("cdat_", 0) == 0)
+        std::memset(props->remote_password_, 0, sizeof(props->remote_password_));
+      props->connection_auth_.Rejected(j);
+    }
   } else if (type == "announcements_changed") {
     runtime->announcements_.Refresh(j.contains("reset_pages") && j["reset_pages"] == true);
   } else if (type == "announcements") {
@@ -399,6 +407,8 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         props->connection_established_ = true;
         props->was_connected_ = true;
         props->recent_connection_dirty_ = true;
+        if (std::string_view(props->remote_password_).rfind("cdat_", 0) == 0)
+          std::memset(props->remote_password_, 0, sizeof(props->remote_password_));
         break;
       }
       case MiniRtcConnectionStatus::MiniRtcConnectionDisconnected:

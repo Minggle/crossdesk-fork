@@ -1,0 +1,72 @@
+#include "runtime/account_client.h"
+#include <iostream>
+#include <stdexcept>
+
+using crossdesk::AccountClient;
+using json = nlohmann::json;
+int main() {
+  auto expect = [](bool ok, const char* why) { if (!ok) throw std::runtime_error(why); };
+  AccountClient client;
+  client.Configure("server-one", "000000001", true);
+  expect(client.Request("login", {{"username", "test"}, {"password", "example-password"}}), "login request accepted");
+  auto login = client.TakeRequest();
+  expect(login["type"] == "account_request" && !login.contains("token"), "login has no stale token");
+  client.Receive({{"type", "account_response"}, {"request_id", login["request_id"]}, {"ok", true}, {"token", std::string(64, 'a')}, {"user", {{"username", "test"}}}});
+  client.Tick();
+  auto list = client.TakeRequest();
+  expect(list["action"] == "list" && list["token"] == std::string(64, 'a'), "successful login fetches own devices");
+  client.Receive({{"request_id", list["request_id"]}, {"ok", true}, {"devices", json::array({{{"device_id", "000000002"}}})}});
+  client.Tick();
+  expect(client.state.devices.size() == 1 && !client.state.busy, "devices visible after response");
+  client.Configure("server-one", "", false);
+  expect(!client.state.token.empty() && client.local_device == "000000001", "temporary disconnect retains account session");
+  expect(!client.Request("list"), "offline requests are not queued");
+  client.Configure("server-one", "000000001", true);
+  auto resume = client.TakeRequest();
+  expect(resume["action"] == "resume", "reconnect validates token");
+  client.Configure("server-two", "000000003", true);
+  expect(client.state.token.empty() && client.state.username.empty() && client.state.devices.empty(), "server switch clears prior account immediately");
+  client.Receive({{"request_id", resume["request_id"]}, {"ok", true}, {"user", {{"username", "old-user"}}}});
+  client.Tick();
+  expect(client.state.username.empty() && client.TakeRequest().is_null(), "late prior-server replies ignored");
+  client.state.token = std::string(64, 'b');
+  client.Request("resume");
+  resume = client.TakeRequest();
+  client.Receive({{"request_id", resume["request_id"]}, {"ok", false}, {"error", "session_expired"}});
+  client.Tick();
+  expect(client.state.token.empty() && client.save_pending, "expired token removed from storage");
+  client.Request("list");
+  client.TakeRequest();
+  client.Tick(AccountClient::Clock::now() + std::chrono::seconds(21));
+  expect(!client.state.busy && client.state.error == "timeout", "silent old server has bounded timeout");
+  client.state.token = std::string(64, 'c');
+  client.Request("connect", {{"device_id", "000000004"}});
+  auto connect = client.TakeRequest();
+  client.Receive({{"request_id", connect["request_id"]}, {"ok", true}, {"device_id", "000000004"}, {"ticket", "cdat_" + std::string(64, 'd')}});
+  client.Tick();
+  expect(client.TakeConnection()->first == "000000004" && !client.TakeConnection(), "connection ticket delivered once");
+  client.Request("logout");
+  auto logout = client.TakeRequest();
+  client.Receive({{"request_id", logout["request_id"]}, {"ok", true}});
+  client.Tick();
+  expect(client.state.username.empty() && client.state.token.empty() && client.state.devices.empty(), "logout clears account data");
+  expect(client.state.notice == "logged_out" && client.state.error.empty(), "logout sets friendly notice");
+  client.state.token = std::string(64, 'e');
+  expect(client.Request("unbind", {{"device_id", "000000004"}}), "unbind request queued");
+  auto unbind = client.TakeRequest();
+  client.Receive({{"request_id", unbind["request_id"]}, {"ok", true}, {"devices", json::array()}});
+  client.Tick();
+  expect(client.state.notice == "unbound" && client.state.devices.empty(), "unbind sets notice and clears device");
+  expect(client.Request("password", {{"current_password", "old-password"}, {"new_password", "new-password"}}), "password request queued");
+  auto pw = client.TakeRequest();
+  client.Receive({{"request_id", pw["request_id"]}, {"ok", true}});
+  client.Tick();
+  expect(client.state.token.empty() && client.state.notice == "password_changed" && client.save_pending, "password change revokes local login");
+  expect(client.Configure("server-two", "000000009", true), "device identity change on same server detected");
+  client.state.token = std::string(64, 'f');
+  expect(client.Configure("", "", true), "clearing server scope resets state");
+  expect(!client.state.connected && client.state.token.empty(), "empty server stays disconnected");
+  client.SetError("storage_error");
+  expect(client.state.error == "storage_error" && client.state.notice.empty(), "SetError updates error state");
+  std::cout << "PASS account UI state, reconnect, server isolation, timeout and ticket delivery\n";
+}

@@ -45,6 +45,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private EditText remote;
     private TextView status, signalBadge, identitySummary;
     private AnnouncementInbox announcementInbox;
+    private AccountPanel accountPanel;
     private AnnouncementView announcementView;
     private TextView announcementBadge;
     private View announcementRefresh;
@@ -147,6 +148,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         announcementInbox=new AnnouncementInbox(new java.io.File(getNoBackupFilesDir(),"AnnouncementReads"));
         announcementInbox.sender=(request,id)->{if(signaling!=null&&!signaling.isClosed())signaling.announcementRequest(request,id);else announcementInbox.failed(id);};
         announcementInbox.changed=this::renderAnnouncements;
+        accountPanel=new AccountPanel(this,(request,id)->{if(signaling!=null&&!signaling.isClosed())signaling.accountRequest(request,id);else accountPanel.failed(id);},(id,ticket)->{rememberPassword=false;expectedHostKey="";begin(id,ticket);});
         if(android.os.Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
         home("");
     }
@@ -621,6 +623,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private void settings(){
         LinearLayout content=formPage("settings",L10n.tr("设置"),()->home(""));
+        link(section(content,"账号"),"我的设备 / 账号","",()->{accountPanel.configure(host,port,localIdentity,signalState==1);accountPanel.show();});
         LinearLayout mouse=section(content,L10n.tr("鼠标控制"),MobileUi.SETTINGS_CARD_RADIUS);mouse.setPadding(dp(12),dp(12),dp(12),dp(12));boolean relative=preferences.getBoolean("relativeMouse",true);
         mouse.addView(segments(new String[]{L10n.tr("相对位置"),L10n.tr("绝对位置")},relative?0:1,true,index->preferences.edit().putBoolean("relativeMouse",index==0).apply()));
         LinearLayout picture=section(content,L10n.tr("画面偏好"),MobileUi.SETTINGS_CARD_RADIUS);picture.setPadding(dp(12),dp(12),dp(12),dp(12));int preference=Math.max(0,Math.min(2,preferences.getInt("videoPreference",1)));
@@ -880,6 +883,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         renderSignaling();signaling.start();
     }
     private void stopSignaling(){
+        if(accountPanel!=null)accountPanel.configure(host,port,"",false);
         mainHandler.removeCallbacks(presenceTick);recentPresence.setConnected(false,android.os.SystemClock.elapsedRealtime());
         announcementInbox.setConnected(false);
         if(signaling!=null)signaling.close();
@@ -904,6 +908,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override public void signaling(int state,String deviceId){
         signalState=state;localIdentity=deviceId;signalError="";renderSignaling();
+        if(accountPanel!=null)accountPanel.configure(host,port,deviceId,state==1);
         if(state==1&&session!=null&&!ready)session.connectAs(deviceId);
         long now=android.os.SystemClock.elapsedRealtime();recentPresence.watch(history.list(serverKey()),now);
         recentPresence.setConnected(foreground&&preferences.getBoolean("networkConsent",false)&&state==1&&!deviceId.isEmpty(),now);
@@ -911,6 +916,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(preferences.getBoolean("networkConsent",false)){announcementInbox.configure(host,port,deviceId);announcementInbox.setConnected(state==1);}
     }
     @Override public void presence(JSONObject message){recentPresence.receive(message,android.os.SystemClock.elapsedRealtime());}
+    @Override public void account(JSONObject message){if(accountPanel!=null)accountPanel.receive(message);}
+    @Override public void accountFailed(String id){if(accountPanel!=null)accountPanel.failed(id);}
     @Override public void status(String value){if(session!=null&&status!=null)status.setText(value);}
     @Override public void connected(){
         // Transport readiness can be reported again after ICE changes its selected path.
@@ -1230,6 +1237,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }else if(documentSession==null||documentSession!=session||isFinishing()){if(session!=null)end(isFinishing()?"":L10n.tr("远程窗口已关闭，或后台保活未能启动，会话已结束"));stopSignaling();}
         super.onStop();}
     @Override protected void onDestroy(){
+        if(accountPanel!=null)accountPanel.close();
         getSystemService(InputManager.class).unregisterInputDeviceListener(inputDevices);
         getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(signalingNetwork);dismissPrivacyUnlockDialog();mainHandler.removeCallbacks(documentTimeout);documentSession=null;documentToSave=null;appUpdates.setEnabled(false);pageHost.finish();resetRemoteVersionCheck();cancelVideoSettingsTimeout();cancelDisplayResolutionTimeout();previews.removeListener(previewChanged);if(privacyDialog!=null)privacyDialog.dismiss();if(previewDialog!=null)previewDialog.dismiss();announcementInbox.close();if(disconnectDialog!=null)disconnectDialog.dismiss();if(passwordDialog!=null)passwordDialog.dismiss();if(progressDialog!=null)progressDialog.dismiss();
         if(connectionDialog!=null)connectionDialog.dismiss();

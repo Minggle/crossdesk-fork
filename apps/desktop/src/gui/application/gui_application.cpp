@@ -104,6 +104,7 @@
 #include "signal_server_settings.h"
 #include <minirtc.h>
 #include "ui/announcement_text.h"
+#include "private_file.h"
 #include "ui/model_update.h"
 #include "ui/release_notes_text.h"
 #include "ui/ui_localization.h"
@@ -1168,6 +1169,11 @@ struct GuiApplication::SlintUi {
   PointerMotion pointer_motion;
   uint64_t announcement_version = UINT64_MAX;
   std::string announcement_selected_id, announcement_selected_revision;
+  std::optional<slint::ComponentHandle<ui::AccountWindow>> account_window;
+  std::string account_loaded_scope;
+  uint64_t account_rendered_revision = UINT64_MAX;
+  std::string account_devices_snapshot;
+  std::chrono::steady_clock::time_point account_refresh_at{};
   // Share the window shell and dialogs, but keep each component's UI state and
   // native window independent. Only the wall instance ever uses gallery mode.
   slint::ComponentHandle<ui::MainWindow> main = ui::MainWindow::create();
@@ -1846,6 +1852,7 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
 
 void GuiApplication::BindMainCallbacks(bool gallery_window) {
   auto* main = ui_->Window(gallery_window).operator->();
+  main->on_open_account([this] { OpenAccountWindow(); });
   main->on_gallery_pointer([this, main](slint::PointerEventButton button,
                                  slint::PointerEventKind kind, float x,
                                  float y) {
@@ -3610,6 +3617,160 @@ void GuiApplication::UpdateLocalization() {
   ui_->localized_language = language;
 }
 
+void GuiApplication::OpenAccountWindow() {
+  if (!ui_->account_window) {
+    ui_->account_window = ui::AccountWindow::create();
+    auto window = *ui_->account_window;
+    window->on_authenticate([this](slint::SharedString username,
+                                         slint::SharedString password, bool registering) {
+      account_.state.remember = (*ui_->account_window)->get_remember();
+      account_.Request(registering ? "register" : "login",
+          {{"username", std::string(username)}, {"password", std::string(password)}});
+    });
+    window->on_action([this](slint::SharedString action, slint::SharedString device,
+                            slint::SharedString password, slint::SharedString label) {
+      const std::string name(action);
+      nlohmann::json fields = nlohmann::json::object();
+      if (name == "bind" || name == "rename" || name == "unbind" || name == "connect") {
+        fields["device_id"] = std::string(device);
+        if (name == "bind") fields["device_password"] = std::string(password);
+        if (name == "bind" || name == "rename") fields["label"] = std::string(label);
+      }
+      if (name == "password") {
+        fields["current_password"] = std::string(password);
+        fields["new_password"] = std::string(label);
+      }
+      account_.Request(name, std::move(fields));
+    });
+    window->window().on_close_requested([] { return slint::CloseRequestResponse::HideWindow; });
+  }
+  if (!account_.state.token.empty() && !account_.state.busy) account_.Request("list");
+  SyncAccount();
+  (*ui_->account_window)->show();
+}
+
+void GuiApplication::SyncAccount() {
+  std::string raw_host = config_center_->IsSelfHosted() ? config_center_->GetSignalServerHost() : std::string{};
+  const int raw_port = config_center_->IsSelfHosted() ? config_center_->GetSignalServerPort() : 0;
+  std::string normalized_host = raw_host;
+  for (auto& ch : normalized_host) {
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + ('a' - 'A'));
+  }
+  const auto server = (!normalized_host.empty() && raw_port > 0)
+      ? nlohmann::json::array({normalized_host, raw_port}).dump()
+      : std::string{};
+  account_.Configure(server, signal_connected_ ? std::string(client_id_) : std::string{},
+                     !server.empty() && signal_connected_ && peer_);
+  const auto directory = path_manager_->GetConfigPath() / "accounts";
+  const auto store = directory / "sessions.json";
+  if (ui_->account_loaded_scope != server) {
+    ui_->account_loaded_scope = server;
+    if (!server.empty()) {
+      try {
+        private_file::EnsureDirectory(directory);
+        if (std::filesystem::exists(store)) {
+          const auto saved = nlohmann::json::parse(private_file::Read(store));
+          if (!saved.is_object()) throw std::runtime_error("Invalid account store");
+          if (saved.contains(server)) {
+            const auto& entry = saved.at(server);
+            account_.state.token = entry.at("token").get<std::string>();
+            account_.state.remember = true;
+            ++account_.revision;
+            if (account_.state.connected) account_.Request("resume");
+          }
+        }
+      } catch (const std::exception&) { account_.SetError("storage_error"); }
+    }
+  }
+  account_.Tick();
+  if (account_.save_pending && !server.empty()) {
+    account_.save_pending = false;
+    try {
+      private_file::EnsureDirectory(directory);
+      nlohmann::json saved = nlohmann::json::object();
+      if (std::filesystem::exists(store)) {
+        try {
+          auto parsed = nlohmann::json::parse(private_file::Read(store));
+          if (parsed.is_object()) saved = std::move(parsed);
+        } catch (const nlohmann::json::exception&) {}
+      }
+      if (account_.state.remember && !account_.state.token.empty())
+        saved[server] = {{"token", account_.state.token}};
+      else saved.erase(server);
+      private_file::Write(store, saved.dump());
+    } catch (const std::exception&) { account_.SetError("storage_error"); }
+  } else if (account_.save_pending) {
+    account_.save_pending = false;
+  }
+  if (auto connection = account_.TakeConnection()) {
+    if (ConnectTo(connection->first, connection->second.c_str(), false, true) != 0)
+      account_.SetError("connection_failed");
+    std::fill(connection->second.begin(), connection->second.end(), '\0');
+  }
+  const auto now = std::chrono::steady_clock::now();
+  if (ui_->account_window && (*ui_->account_window)->window().is_visible() &&
+      !account_.state.token.empty() && !account_.state.busy && account_.state.connected &&
+      now >= ui_->account_refresh_at) {
+    ui_->account_refresh_at = now + std::chrono::seconds(15);
+    account_.Request("list");
+  }
+  const auto request = account_.TakeRequest();
+  if (!request.is_null()) {
+    const auto payload = request.dump();
+    if (!peer_ || PeerSendSignalMessage(peer_, payload.data(), payload.size()) != 0) account_.Failed();
+  }
+  if (!ui_->account_window) return;
+  auto window = *ui_->account_window;
+  window->set_username(UiText(account_.state.username));
+  window->set_server(UiText(!raw_host.empty() && raw_port > 0
+      ? raw_host + ":" + std::to_string(raw_port) : std::string{}));
+  window->set_local_id(UiText(account_.local_device));
+  window->set_connected(account_.state.connected);
+  window->set_busy(account_.state.busy);
+  if (ui_->account_rendered_revision != account_.revision)
+    window->set_remember(account_.state.remember);
+  static const std::map<std::string, std::string> messages = {
+      {"invalid_username", "用户名需为 3–32 位字母、数字、点、下划线或短横线。"},
+      {"invalid_password", "账号密码长度需为 10–128 字节。"},
+      {"username_unavailable", "该用户名已被使用。"},
+      {"invalid_credentials", "用户名或密码错误。"},
+      {"invalid_device_credentials", "设备 ID 或连接密码错误。"},
+      {"device_already_linked", "设备已关联其他账号，请先在原账号解除关联。"},
+      {"device_not_linked", "此设备尚未关联当前账号。"},
+      {"device_not_found", "设备不存在。"}, {"device_offline", "设备已离线。"},
+      {"device_limit", "最多可关联 100 台设备。"}, {"invalid_label", "备注过长或包含无效字符。"},
+      {"cannot_connect_self", "请选择另一台设备进行连接。"},
+      {"session_expired", "登录已失效，请重新登录。"},
+      {"rate_limited", "操作过于频繁，请稍后重试。"},
+      {"timeout", "请求超时，请检查服务器版本和连接后重试。"},
+      {"disconnected", "服务器未连接，请稍后重试。"},
+      {"connection_failed", "发起远程连接失败，请检查服务器配置和连接状态。"},
+      {"busy", "服务器繁忙，请稍后重试。"},
+      {"service_unavailable", "账号服务暂不可用，请稍后重试。"},
+      {"invalid_response", "服务器响应异常，请检查服务端版本。"},
+      {"storage_error", "无法读取或保存登录状态，请检查配置目录权限。"},
+      {"device_authentication_required", "请先完成本机设备身份认证。"},
+      {"password_changed", "密码已修改，所有设备上的账号登录已失效。"},
+      {"logged_out", "已退出登录。"}, {"unbound", "已解除关联，已建立的远控连接不受影响。"}};
+  const auto code = account_.state.error.empty() ? account_.state.notice : account_.state.error;
+  window->set_message(UiText(code.empty() ? "" : messages.count(code) ? messages.at(code) : "操作失败，请稍后重试。"));
+  window->set_message_is_error(!account_.state.error.empty());
+  if (ui_->account_rendered_revision == account_.revision) return;
+  ui_->account_rendered_revision = account_.revision;
+  const auto snapshot = account_.state.devices.dump() + account_.local_device;
+  if (snapshot == ui_->account_devices_snapshot) return;
+  ui_->account_devices_snapshot = snapshot;
+  std::vector<ui::AccountDevice> rows;
+  for (const auto& row : account_.state.devices) {
+    ui::AccountDevice entry;
+    entry.device_id = UiText(row.value("device_id", "")); entry.label = UiText(row.value("label", ""));
+    entry.platform = UiText(row.value("platform", "")); entry.online = row.value("online", false);
+    entry.local = row.value("device_id", "") == account_.local_device;
+    rows.push_back(std::move(entry));
+  }
+  window->set_devices(std::make_shared<slint::VectorModel<ui::AccountDevice>>(std::move(rows)));
+}
+
 void GuiApplication::SyncAnnouncements() {
   if (signal_connected_) {
     announcements_.Configure(params_.signal_server_ip,
@@ -3683,6 +3844,7 @@ void GuiApplication::SyncMainWindow() {
     return;
   }
   SyncAnnouncements();
+  SyncAccount();
 #if _WIN32
   ConfigureWindowsWindowIcons(ui_->main->window().win32_hwnd());
 #endif
@@ -3991,7 +4153,8 @@ void GuiApplication::SyncConnectionDialog() {
   dialog->set_connection_validating(auth.validating);
   if (password_required && !auth.validating &&
       !ui_->connection_password_initialized) {
-    dialog->set_connection_password(props->remote_password_);
+    dialog->set_connection_password(std::string_view(props->remote_password_).rfind("cdat_", 0) == 0
+        ? "" : props->remote_password_);
     dialog->set_connection_remember_password(props->remember_password_);
     ui_->connection_password_initialized = true;
   } else if (!password_required) {
@@ -7654,6 +7817,7 @@ void GuiApplication::Cleanup() {
   SetGalleryWindowFullscreen(false);
 #endif
   ui_->wall->hide();
+  if (ui_->account_window) (*ui_->account_window)->hide();
   for (auto& [_, notification] : ui_->transfer_notifications)
     if (notification.window) (*notification.window)->hide();
   ui_->transfer_notifications.clear();

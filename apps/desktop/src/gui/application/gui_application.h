@@ -104,6 +104,8 @@ private:
   void SyncAudioPlayback();
   void SaveGalleryWindowState();
   void SyncAnnouncements();
+  void OpenAccountWindow();
+  void SyncAccount();
   void SyncConnectionDialog();
   void SyncPlatformDialogs();
   void SyncStreamWindows();

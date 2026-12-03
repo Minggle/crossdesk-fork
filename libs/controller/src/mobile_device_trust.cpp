@@ -52,6 +52,18 @@ class DeviceTrustIdentity::Impl {
   }
 
   const std::string& Fingerprint() const { return fingerprint_; }
+  const std::string& PublicKey() const { return public_key_; }
+  std::string SignLogin(const std::string& id, const std::string& nonce) const {
+    Require(IsHex(nonce, 32) && Label(id));
+    const auto transcript = nlohmann::json::array({"crossdesk.device-login.v1", id, public_key_, nonce}).dump();
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    std::array<unsigned char, 64> signature{};
+    size_t size = signature.size();
+    Require(context && EVP_DigestSignInit(context.get(), nullptr, nullptr, nullptr, key_.get()) == 1 &&
+        EVP_DigestSign(context.get(), signature.data(), &size,
+            reinterpret_cast<const unsigned char*>(transcript.data()), transcript.size()) == 1 && size == 64);
+    return Hex(signature.data(), size);
+  }
 
   // nullopt: ordinary control message; empty: unsupported/malformed challenge.
   // No peer-controlled parse or crypto exception may escape a data callback.
@@ -117,6 +129,10 @@ std::string DeviceTrustIdentity::PairingInfo(const std::string& id, const std::s
   return impl_->PairingInfo(id, name);
 }
 const std::string& DeviceTrustIdentity::Fingerprint() const { return impl_->Fingerprint(); }
+const std::string& DeviceTrustIdentity::PublicKey() const { return impl_->PublicKey(); }
+std::string DeviceTrustIdentity::SignLogin(const std::string& id, const std::string& nonce) const {
+  return impl_->SignLogin(id, nonce);
+}
 std::optional<std::string> DeviceTrustIdentity::ChallengeResponse(std::string_view data,
     const std::string& id, const std::string& name) const noexcept {
   return impl_->ChallengeResponse(data, id, name);

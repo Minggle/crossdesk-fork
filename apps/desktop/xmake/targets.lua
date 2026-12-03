@@ -280,6 +280,30 @@ function setup_targets()
             add_cxxflags("/bigobj")
         end
 
+    target("account_client_test")
+        set_kind("binary")
+        set_default(false)
+        add_packages("nlohmann_json")
+        add_includedirs("apps/desktop/src/gui")
+        add_files("apps/desktop/tests/account_client_test.cpp")
+
+    target("account_device_login_test")
+        set_kind("binary")
+        set_default(false)
+        add_packages("nlohmann_json", "openssl3")
+        add_includedirs("libs/controller/include", "deps/submodules/minirtc/src/api")
+        add_files("apps/desktop/tests/account_device_login_test.cpp", "libs/controller/src/mobile_device_trust.cpp")
+
+    target("account_window_test")
+        set_kind("binary")
+        set_languages("c++20")
+        set_default(false)
+        add_packages("slint")
+        add_deps("crossdesk_ui")
+        add_files("apps/desktop/tests/account_window_test.cpp")
+        add_rules("crossdesk.slint_runtime")
+        if is_os("windows") then add_cxxflags("/bigobj") end
+
     target("slint_ui_smoke_test")
         set_kind("binary")
         set_languages("c++20")
