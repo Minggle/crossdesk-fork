@@ -25,16 +25,23 @@
 
 namespace crossdesk {
 
-#if 0
 namespace {
 
+constexpr const char* kCustomReleasesApiHost = "https://api.github.com";
+constexpr const char* kCustomReleasesApiPath =
+    "/repos/Minggle/crossdesk-fork/releases/latest";
+constexpr const char* kCustomReleasesFallbackUrl =
+    "https://github.com/Minggle/crossdesk-fork/releases/latest";
+constexpr const char* kCustomRepoUrlPrefix =
+    "https://github.com/Minggle/crossdesk-fork/";
+
 void LogHttpError(const httplib::Result& result) {
-  LOG_WARN("Failed to fetch version.json: error={}, message={}",
+  LOG_WARN("Failed to fetch custom release metadata: error={}, message={}",
            static_cast<int>(result.error()), httplib::to_string(result.error()));
   // The 0.22 header used on Win32 has neither the version-number macro
   // nor the per-request OpenSSL diagnostics.
 #if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(CPPHTTPLIB_VERSION_NUM)
-  LOG_WARN("version.json SSL error={}, OpenSSL error={}", result.ssl_error(),
+  LOG_WARN("custom release SSL error={}, OpenSSL error={}", result.ssl_error(),
            result.ssl_openssl_error());
 #endif
 }
@@ -98,99 +105,143 @@ void ConfigureLinuxCaCerts(httplib::Client* cli) {
   }();
 
   if (ca_file.empty() && ca_dir.empty()) {
-    LOG_WARN("No Linux CA bundle found for version.json request; relying on OpenSSL defaults");
+    LOG_WARN("No Linux CA bundle found for release check; relying on OpenSSL defaults");
     return;
   }
 
   cli->set_ca_cert_path(ca_file, ca_dir);
-  LOG_DEBUG("Configured version.json TLS CA bundle: file={}, dir={}",
+  LOG_DEBUG("Configured release check TLS CA bundle: file={}, dir={}",
             ca_file.empty() ? "<none>" : ca_file,
             ca_dir.empty() ? "<none>" : ca_dir);
 }
 #endif
 
-UpdateCheckResult ParseManifest(const std::string& body) {
-  try {
-    const auto manifest = nlohmann::json::parse(body);
-    auto info = ParseVersionInfo(manifest);
-    if (info) {
-#if defined(__OHOS__)
-      // A Linux package cannot be installed by Harmony's package manager.
-      // Until the manifest has a Harmony artifact, use the release website.
-      info->download_url = "https://crossdesk.cn";
-#elif defined(__linux__)
-      std::string architecture;
-#if defined(__x86_64__)
-      architecture = "amd64";
-#elif defined(__aarch64__)
-      architecture = "arm64";
-#endif
-      std::error_code error;
-      const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
-      info->download_url = LinuxUpdateDownloadUrl(
-          manifest, *info, architecture,
-          error ? std::filesystem::path{} : executable.parent_path());
-#endif
-#ifndef __OHOS__
-      const auto platform = updater::PlatformKey(updater::ExecutablePath(),
+bool EndsWith(const std::string& value, const std::string& suffix) {
+  return value.size() >= suffix.size() &&
+         value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+bool MatchesCurrentPlatformAsset(const std::string& name) {
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
 #if CROSSDESK_PORTABLE
-                                                 true
+  return name.find("win-x64-portable") != std::string::npos && EndsWith(name, ".zip");
 #else
-                                                 false
+  return name.find("win-x64") != std::string::npos && EndsWith(name, ".exe");
 #endif
-      );
-#if !defined(__linux__)
-      info->download_url = updater::DownloadUrl(manifest.dump(), platform, info->version);
+#elif defined(__APPLE__)
+#if defined(__aarch64__) || defined(__arm64__)
+  return name.find("macos-arm64") != std::string::npos && EndsWith(name, ".pkg");
+#else
+  return name.find("macos-x64") != std::string::npos && EndsWith(name, ".pkg");
 #endif
-#if !CROSSDESK_PORTABLE
-      if (updater::DownloadUrl(manifest.dump(), platform, info->version) != "https://crossdesk.cn")
-        info->update_envelope = updater::SignedDownload(manifest.dump(), platform);
+#elif defined(__linux__) && !defined(__OHOS__)
+#if defined(__aarch64__)
+  return name.find("crossdesk-linux-arm64") != std::string::npos && EndsWith(name, ".deb");
+#elif defined(__x86_64__)
+  return name.find("crossdesk-linux-amd64") != std::string::npos && EndsWith(name, ".deb");
+#else
+  (void)name;
+  return false;
 #endif
+#else
+  (void)name;
+  return false;
 #endif
-      LOG_INFO("Fetched version.json: latest_version={}, releaseDate={}, patch={}",
-               info->version, info->release_date, info->patch);
-      return std::move(*info);
+}
+
+std::string ResolveCustomDownloadUrl(const nlohmann::json& release) {
+  if (release.contains("assets") && release["assets"].is_array()) {
+    for (const auto& asset : release["assets"]) {
+      if (!asset.is_object()) continue;
+      const auto name_it = asset.find("name");
+      const auto url_it = asset.find("browser_download_url");
+      if (name_it != asset.end() && name_it->is_string() &&
+          url_it != asset.end() && url_it->is_string()) {
+        const auto& name = name_it->get_ref<const std::string&>();
+        const auto& url = url_it->get_ref<const std::string&>();
+        if (MatchesCurrentPlatformAsset(name) &&
+            url.rfind(kCustomRepoUrlPrefix, 0) == 0) {
+          return url;
+        }
+      }
     }
-    LOG_WARN("version.json does not contain a valid version");
-  } catch (const std::exception& e) {
-    LOG_WARN("Failed to parse version.json: {}", e.what());
   }
-  return UpdateCheckError::Failed;
+  const auto html_it = release.find("html_url");
+  if (html_it != release.end() && html_it->is_string()) {
+    const auto& html_url = html_it->get_ref<const std::string&>();
+    if (html_url.rfind(kCustomRepoUrlPrefix, 0) == 0) {
+      return html_url;
+    }
+  }
+  return kCustomReleasesFallbackUrl;
+}
+
+UpdateCheckResult ParseCustomRelease(const std::string& body) {
+  try {
+    const auto release = nlohmann::json::parse(body);
+    if (!release.is_object()) {
+      return UpdateCheckError::Failed;
+    }
+    const std::string tag = release.contains("tag_name") && release["tag_name"].is_string()
+                                ? release["tag_name"].get<std::string>()
+                                : std::string{};
+    if (tag.empty()) {
+      return UpdateCheckError::Failed;
+    }
+    const std::string name = release.contains("name") && release["name"].is_string()
+                                 ? release["name"].get<std::string>()
+                                 : tag;
+    const std::string notes = release.contains("body") && release["body"].is_string()
+                                  ? release["body"].get<std::string>()
+                                  : std::string{};
+    std::string date;
+    if (release.contains("published_at") && release["published_at"].is_string()) {
+      const auto published = release["published_at"].get<std::string>();
+      if (published.size() >= 10) date = published.substr(0, 10);
+    }
+
+    auto info = ParseVersionInfo(nlohmann::json{
+        {"version", tag},
+        {"releaseName", name},
+        {"releaseNotes", notes},
+        {"releaseDate", date},
+    });
+    if (!info) {
+      LOG_WARN("Custom GitHub release tag '{}' is not a valid version", tag);
+      return UpdateCheckError::Failed;
+    }
+    info->download_url = ResolveCustomDownloadUrl(release);
+    LOG_INFO("Fetched custom release: latest_version={}, releaseDate={}, url={}",
+             info->version, info->release_date, info->download_url);
+    return std::move(*info);
+  } catch (const std::exception& e) {
+    LOG_WARN("Failed to parse custom release metadata: {}", e.what());
+    return UpdateCheckError::Failed;
+  }
 }
 
 }  // namespace
-#endif
 
 UpdateCheckResult CheckUpdateViaProxy(const HttpProxyRoute& proxy) {
-  (void)proxy;
-  LOG_INFO("Official update check is disabled in this custom self-hosted build");
-  return UpdateCheckError::Failed;
-}
-
-UpdateCheckResult CheckUpdate() {
-  LOG_INFO("Official update check is disabled in this custom self-hosted build");
-  return UpdateCheckError::Failed;
-}
-
-#if 0
-UpdateCheckResult CheckUpdateViaProxyLegacyDisabled(const HttpProxyRoute& proxy) {
   if (!proxy.valid) return UpdateCheckError::Failed;
   if (proxy.url.empty()) return CheckUpdate();
   std::string body;
-  const auto result = GetViaProxy(proxy, std::string("https://") + kUpdateServerHost + "/version.json",
+  const auto result = GetViaProxy(
+      proxy, std::string(kCustomReleasesApiHost) + kCustomReleasesApiPath,
       true, 15, [&](const char* bytes, size_t n) {
         if (n > 1024 * 1024 - body.size()) return false;
         body.append(bytes, n);
         return true;
       });
-  if (result.ok) return ParseManifest(body);
-  LOG_WARN("Proxied version check failed: CONNECT={} HTTP={}", result.connect_status, result.status);
-  return result.certificate_error ? UpdateCheckError::CertificateVerification : UpdateCheckError::Failed;
+  if (result.ok) return ParseCustomRelease(body);
+  LOG_WARN("Proxied custom release check failed: CONNECT={} HTTP={}",
+           result.connect_status, result.status);
+  return result.certificate_error ? UpdateCheckError::CertificateVerification
+                                  : UpdateCheckError::Failed;
 }
 
-UpdateCheckResult CheckUpdateLegacyDisabled() {
-  httplib::Client cli(std::string("https://") + kUpdateServerHost);
-
+UpdateCheckResult CheckUpdate() {
+  httplib::Client cli(kCustomReleasesApiHost);
   cli.set_connection_timeout(5);
   cli.set_read_timeout(5);
   cli.set_write_timeout(5);
@@ -201,22 +252,30 @@ UpdateCheckResult CheckUpdateLegacyDisabled() {
   ConfigureLinuxCaCerts(&cli);
 #endif
 
-  auto res = cli.Get("/version.json");
-  if (res) {
-    if (res->status == 200) {
-      return ParseManifest(res->body);
-    } else {
-      LOG_WARN("Failed to fetch version.json: HTTP status={}", res->status);
-    }
-  } else {
+  const httplib::Headers headers = {
+      {"User-Agent", "CrossDesk-Custom"},
+      {"Accept", "application/vnd.github+json"},
+  };
+
+  auto res = cli.Get(kCustomReleasesApiPath, headers);
+  if (!res) {
     LogHttpError(res);
     if (res.error() == httplib::Error::SSLServerVerification ||
         res.error() == httplib::Error::SSLServerHostnameVerification) {
       return UpdateCheckError::CertificateVerification;
     }
+    return UpdateCheckError::Failed;
   }
-  return UpdateCheckError::Failed;
+  if (res->status == 404) {
+    LOG_INFO("No published GitHub release found yet at {}", kCustomReleasesApiPath);
+    return UpdateCheckError::Failed;
+  }
+  if (res->status != 200) {
+    LOG_WARN("Failed to fetch custom release metadata: HTTP status={}", res->status);
+    return UpdateCheckError::Failed;
+  }
+
+  return ParseCustomRelease(res->body);
 }
-#endif
 
 }  // namespace crossdesk
