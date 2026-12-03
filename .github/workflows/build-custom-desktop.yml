@@ -25,12 +25,27 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - name: Resolve desktop version
         id: version
         shell: bash
         run: |
           VERSION_REF="${CROSSDESK_DESKTOP_VERSION:-$(python3 scripts/version.py show desktop --field version)}"
           VERSION_BASE="${VERSION_REF#v}"
+          if [[ "${VERSION_BASE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            MAX_PATCH=0
+            while IFS= read -r tag; do
+              rest="${tag#v${VERSION_BASE}-}"
+              patch_part="${rest%%-*}"
+              if [[ "${patch_part}" =~ ^[0-9]{1,4}$ ]] && (( 10#${patch_part} > MAX_PATCH )); then
+                MAX_PATCH=$((10#${patch_part}))
+              fi
+            done < <(git tag -l "v${VERSION_BASE}-*")
+            if (( MAX_PATCH > 0 )); then
+              VERSION_BASE="${VERSION_BASE}-${MAX_PATCH}"
+            fi
+          fi
           BUILD_DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
           VERSION_NUM="v${VERSION_BASE}-${BUILD_DATE}"
           echo "version=${VERSION_NUM}" >> "$GITHUB_OUTPUT"
