@@ -71,12 +71,9 @@ final class RemoteVersionCheck {
 
         private ReleaseRequest(Consumer<byte[]> completion) { this.completion = completion; }
         static Cancellation start(Consumer<byte[]> completion) {
-            ReleaseRequest request = new ReleaseRequest(completion);
-            request.main.postDelayed(request.timeout, 15000);
-            Thread worker = new Thread(request, "CrossDesk version check");
-            worker.setDaemon(true);
-            worker.start();
-            return request;
+            // Official remote version check is disabled in this custom self-hosted build.
+            new Handler(Looper.getMainLooper()).post(() -> completion.accept(null));
+            return () -> {};
         }
 
         @Override public void run() {
