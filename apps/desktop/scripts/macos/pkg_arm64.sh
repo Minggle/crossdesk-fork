@@ -129,6 +129,8 @@ echo ".app created successfully."
 
 mkdir -p build_pkg_scripts
 install -m 0755 "${SCRIPT_DIR}/autostart_postinstall.sh" build_pkg_scripts/postinstall
+install -m 0755 "${SCRIPT_DIR}/updater_daemon.sh" build_pkg_scripts/updater_daemon.sh
+install -m 0644 "${SCRIPT_DIR}/cn.crossdesk.updater.plist" build_pkg_scripts/cn.crossdesk.updater.plist
 if [[ "${CROSSDESK_MACOS_SIGN_IDENTITY:--}" == "Developer ID Application: "* ]]; then
     install -m 0755 "${SCRIPT_DIR}/tcc_migration_preinstall.sh" build_pkg_scripts/preinstall
 fi
