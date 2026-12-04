@@ -10,6 +10,7 @@
 
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
+#include "clipboard_image_protocol.h"
 #include "web_clipboard_protocol.h"
 #include "clipboard.h"
 
@@ -92,6 +93,7 @@ void ClipboardController::ResetLocalSamples(bool enabled) {
   last_files_.clear();
   local_files_ = false;
   deferred_file_session_.reset();
+  ClearImageState();
 }
 
 void ClipboardController::Initialize(bool sync_enabled) {
@@ -119,6 +121,7 @@ void ClipboardController::SetSyncEnabled(bool enabled) {
     pending_write_.reset();
     reads.swap(pending_reads_);
     pending_files_.reset();
+    pending_remote_image_.reset();
   }
   if (write) write(false);
   for (auto& read : reads) read(std::nullopt);
@@ -161,6 +164,10 @@ void ClipboardController::SetDeviceSyncEnabled(const std::string& device, bool e
         pending_text_devices_.erase(device);
         paused_text_.devices.erase(device);
         if (deferred_file_session_.lock() == session) deferred_file_session_.reset();
+        if (deferred_image_session_.lock() == session) {
+          deferred_image_session_.reset();
+          deferred_local_image_.clear();
+        }
         revoke.push_back(id);
       }
     }
@@ -173,6 +180,7 @@ void ClipboardController::Shutdown() {
   sync_generation_.store(0);
   events_enabled_.store(false, std::memory_order_release);
   StopFiles();
+  StopImages();
   pending_text_devices_.clear();
   {
     std::lock_guard lock(web_sessions_mutex_);
@@ -411,6 +419,7 @@ void ClipboardController::ApplyPendingRemoteText() {
     return;
   }
   ApplyPendingWrite();
+  ApplyPendingImage();
   ApplyPendingFiles();
   std::deque<std::function<void(std::optional<std::string>)>> reads;
   {
@@ -509,6 +518,7 @@ void ClipboardController::RecordLocalText(std::string text, uint64_t sequence) {
   ++clipboard_revision_;
   last_files_.clear(); local_files_ = false;
   deferred_file_session_.reset();
+  ClearImageState();
   SendLocalFiles(true);
   pending_text_devices_.clear();
 }
@@ -550,6 +560,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
       last_files_.clear();
       local_files_ = false;
       deferred_file_session_.reset();
+      ClearImageState();
       SendLocalFiles(true);
     }
     next_poll_ = {};
@@ -567,6 +578,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
     paused_text_ = {};
     excluded_text_changes_.clear();
     if (local_files_) SendLocalFiles(false);
+    else if (!deferred_local_image_.empty()) SendDeferredLocalImage();
     else SendPendingViewerText();
     return;
   }
@@ -601,6 +613,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
       if (!baseline) ++clipboard_revision_;
       last_files_ = std::move(files); last_text_.clear(); local_files_ = !baseline;
       pending_text_devices_.clear(); deferred_file_session_.reset();
+      ClearImageState();
     }
     if (!baseline) SendLocalFiles(changed, change);
     return;
@@ -636,15 +649,41 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
       : paused.external_copy || (paused.change && text != last_text_));
   const auto excluded = std::exchange(excluded_text_changes_, {});
   if (text.empty()) {
+#ifndef __OHOS__
+    auto image_snapshot = Clipboard::GetImagePng();
+    if (!image_snapshot) return;
+    if (!image_snapshot->empty()) {
+      oversized_text_bytes_ = 0;
+      sampled_change_ = change;
+      const uint64_t hash = clipboard_image::HashBytes(*image_snapshot);
+      const std::size_t size = image_snapshot->size();
+      if (hash == last_image_hash_ && size == last_image_size_) {
+        SendDeferredLocalImage();
+        return;
+      }
+      last_image_hash_ = hash;
+      last_image_size_ = size;
+      last_text_.clear();
+      pending_text_devices_.clear();
+      deferred_local_image_.clear();
+      deferred_image_session_.reset();
+      if (baseline) return;
+      ++clipboard_revision_;
+      SendImageToPeers(*image_snapshot);
+      return;
+    }
+#endif
     oversized_text_bytes_ = 0;
     sampled_change_ = change;
     // A new image or other non-text format supersedes queued file offers too.
-    if (!baseline && (new_copy || !last_text_.empty())) ++clipboard_revision_;
+    if (!baseline && (new_copy || !last_text_.empty() || last_image_size_ > 0)) ++clipboard_revision_;
     last_text_.clear();
     pending_text_devices_.clear();
+    ClearImageState();
     return;
   }
 
+  ClearImageState();
   const size_t bytes = text.size();
   sampled_change_ = change;
   if (bytes > ClipboardTextChannels::kMaxTextBytes) {

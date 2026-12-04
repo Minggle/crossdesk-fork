@@ -10,6 +10,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <string>
 
+#include "clipboard_image_protocol.h"
 #include "platform/clipboard_backend.h"
 #include "rd_log.h"
 
@@ -80,6 +81,66 @@ bool Clipboard::SetFiles(const std::vector<std::string>& paths) {
     NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
     [pasteboard clearContents];
     return [pasteboard writeObjects:urls] == YES;
+  }
+}
+
+std::optional<std::string> Clipboard::GetImagePng() {
+  @autoreleasepool {
+    NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
+    if (NSData* png = [pasteboard dataForType:NSPasteboardTypePNG]) {
+      const std::string_view view(static_cast<const char*>(png.bytes), png.length);
+      if (clipboard_image::ValidPng(view)) {
+        return std::string(view);
+      }
+    }
+
+    NSData* tiff = [pasteboard dataForType:NSPasteboardTypeTIFF];
+    if (!tiff && [NSImage canInitWithPasteboard:pasteboard]) {
+      NSImage* image = [[NSImage alloc] initWithPasteboard:pasteboard];
+      if (image) {
+        tiff = [image TIFFRepresentation];
+      }
+    }
+    if (!tiff || tiff.length == 0) {
+      return std::string{};
+    }
+
+    NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:tiff];
+    if (!rep) {
+      return std::string{};
+    }
+    NSData* encoded = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    if (!encoded || encoded.length == 0) {
+      return std::string{};
+    }
+    const std::string_view view(static_cast<const char*>(encoded.bytes), encoded.length);
+    if (!clipboard_image::ValidPng(view)) {
+      return std::string{};
+    }
+    return std::string(view);
+  }
+}
+
+bool Clipboard::SetImagePng(const std::string& png_data) {
+  if (!clipboard_image::ValidPng(png_data)) return false;
+  @autoreleasepool {
+    NSData* png = [NSData dataWithBytes:png_data.data() length:png_data.size()];
+    if (!png) return false;
+    NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:png];
+    if (!rep) {
+      LOG_WARN("Clipboard::SetImagePng: invalid PNG image data");
+      return false;
+    }
+
+    NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
+    [pasteboard clearContents];
+    BOOL ok = [pasteboard setData:png forType:NSPasteboardTypePNG];
+    if (ok) {
+      if (NSData* tiff = [rep TIFFRepresentation]) {
+        [pasteboard setData:tiff forType:NSPasteboardTypeTIFF];
+      }
+    }
+    return ok == YES;
   }
 }
 

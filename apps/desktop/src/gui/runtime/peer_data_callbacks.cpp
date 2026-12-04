@@ -158,6 +158,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
        source_id == runtime->file_feedback_label_ ||
        source_id == runtime->clipboard_label_ ||
        source_id == kClipboardFilesStream ||
+       source_id == kClipboardImageStream ||
        source_id == web_clipboard::kStream))
     return;
   // MiniRTC reports the browser's reliable control channel as data-stream.
@@ -170,6 +171,10 @@ void PeerEventHandler::OnReceiveDataBuffer(
   }
   if (source_id == kClipboardFilesStream) {
     runtime->clipboard_.ReceiveFiles(data, size, remote_id, handler);
+    return;
+  }
+  if (source_id == kClipboardImageStream) {
+    runtime->clipboard_.ReceiveImage(data, size, remote_id, handler);
     return;
   }
   if (source_id == runtime->file_label_) {
@@ -573,6 +578,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
           remote_action.i.supports_file_browser, remote_action.i.platform, remote_action.i.supports_file_drag_out);
       runtime->clipboard_.SetFileSupport(remote_id, handler,
           remote_action.i.supports_file_clipboard && remote_action.i.file_clipboard_version == 2);
+      runtime->clipboard_.SetImageSupport(remote_id, handler,
+          remote_action.i.supports_image_clipboard && remote_action.i.image_clipboard_version == 1);
     }
     bool is_client_mode = false;
     std::shared_ptr<GuiRuntime::RemoteSession> props;

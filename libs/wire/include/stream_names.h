@@ -24,9 +24,11 @@ inline constexpr char kFileStream[] = "file";
 inline constexpr char kFileFeedbackStream[] = "file_feedback";
 inline constexpr char kClipboardStream[] = "clipboard";
 inline constexpr char kClipboardFilesStream[] = "clipboard_files";
+inline constexpr char kClipboardImageStream[] = "clipboard_image";
 
 inline constexpr std::size_t kFileChunkSize = 64 * 1024;
 inline constexpr std::size_t kMaxClipboardBytes = 128 * 1024;
+inline constexpr std::size_t kMaxClipboardImageBytes = 16 * 1024 * 1024;
 
 }  // namespace crossdesk
 

@@ -224,6 +224,8 @@ struct HostInfo {
   // A controller advertises this after its cursor receiver is ready.
   bool supports_cursor_image;
   bool wayland_share_ended;  // The host needs a new portal session to resume capture.
+  bool supports_image_clipboard;
+  int image_clipboard_version;
 };
 
 struct ServiceStatus {

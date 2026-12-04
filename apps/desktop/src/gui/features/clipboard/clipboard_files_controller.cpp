@@ -250,6 +250,7 @@ void ClipboardController::ApplyPendingFiles() {
   last_files_.clear();
   last_text_.clear(); local_files_ = false;
   deferred_file_session_.reset(); pending_text_devices_.clear();
+  ClearImageState();
   file_offer_ = std::move(pending);
 #endif
 }

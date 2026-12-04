@@ -4,6 +4,7 @@
 #include <limits>
 #include <string>
 
+#include <clipboard_image_protocol.h>
 #include <display_stream_id.h>
 #include <file_transfer_format.h>
 #include <remote_action.h>
@@ -354,8 +355,90 @@ int main() {
   ok &= Expect(std::string(crossdesk::kControlStream) ==
                        "control_data" &&
                    std::string(crossdesk::kFileFeedbackStream) ==
-                       "file_feedback",
+                       "file_feedback" &&
+                   std::string(crossdesk::kClipboardImageStream) ==
+                       "clipboard_image",
                "stream names changed");
+  {
+    auto host_info = crossdesk::MakeHostInformation(
+        "img-host", {}, false, "v1.7.8", crossdesk::HostPlatform::MacOS);
+    host_info.i.supports_image_clipboard = true;
+    host_info.i.image_clipboard_version = 1;
+    const std::string encoded = host_info.to_json();
+    crossdesk::FreeRemoteAction(host_info);
+
+    crossdesk::RemoteAction decoded{};
+    ok &= Expect(decoded.from_json(encoded) &&
+                     decoded.type == crossdesk::ControlType::host_infomation &&
+                     decoded.i.supports_image_clipboard &&
+                     decoded.i.image_clipboard_version == 1,
+                 "host_info image clipboard capability round trip failed");
+    crossdesk::FreeRemoteAction(decoded);
+
+    crossdesk::RemoteAction legacy{};
+    ok &= Expect(legacy.from_json(
+                     R"({"type":3,"host_info":{"host_name":"old","display_num":0,"displays":[]}})") &&
+                     !legacy.i.supports_image_clipboard &&
+                     legacy.i.image_clipboard_version == 0,
+                 "legacy host_info should default image clipboard capability to off");
+    crossdesk::FreeRemoteAction(legacy);
+  }
+  {
+    std::string sample_png(
+        reinterpret_cast<const char*>(crossdesk::clipboard_image::kPngSignature),
+        sizeof(crossdesk::clipboard_image::kPngSignature));
+    sample_png.append(70 * 1024, 'A');
+
+    std::vector<std::string> frames;
+    ok &= Expect(crossdesk::clipboard_image::SendImage(
+                     sample_png, 7,
+                     [&](const std::string& frame) {
+                       frames.push_back(frame);
+                       return true;
+                     }),
+                 "clipboard image send should succeed");
+    ok &= Expect(frames.size() == 3, "expected 3 chunks for ~70 KiB PNG");
+
+    crossdesk::clipboard_image::Assembler assembler;
+    std::string assembled;
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+      const std::string out = assembler.Receive(frames[i]);
+      if (i + 1 < frames.size()) {
+        ok &= Expect(out.empty(), "intermediate image chunk should not complete");
+      } else {
+        assembled = out;
+      }
+    }
+    ok &= Expect(assembled == sample_png, "reassembled PNG mismatch");
+
+    // A new offset-0 transfer supersedes an incomplete transfer.
+    ok &= Expect(assembler.Receive(frames[0]).empty(),
+                 "first chunk of interrupted transfer should buffer");
+    std::string second_png(
+        reinterpret_cast<const char*>(crossdesk::clipboard_image::kPngSignature),
+        sizeof(crossdesk::clipboard_image::kPngSignature));
+    second_png.append("IHDR-second");
+    std::string superseded_result;
+    ok &= Expect(crossdesk::clipboard_image::SendImage(
+                     second_png, 8,
+                     [&](const std::string& frame) {
+                       superseded_result = assembler.Receive(frame);
+                       return true;
+                     }),
+                 "superseding image send should succeed");
+    ok &= Expect(superseded_result == second_png,
+                 "superseding image transfer should complete cleanly");
+
+    // Reject non-PNG payload.
+    ok &= Expect(!crossdesk::clipboard_image::SendImage(
+                     "not-a-png-payload", 9,
+                     [](const std::string&) { return true; }),
+                 "non-PNG payload should be rejected");
+    ok &= Expect(assembler.Receive(crossdesk::clipboard_image::Frame(
+                     10, 16, 0, "not-a-png-123456"))
+                     .empty(),
+                 "assembler should reject non-PNG header");
+  }
   ok &= Expect(crossdesk::MakeDisplayStreamId(0) == "Display1" &&
                    crossdesk::MakeDisplayStreamId(2) == "Display3" &&
                    crossdesk::IsRegisteredDisplayStreamId("Display2", 2) &&

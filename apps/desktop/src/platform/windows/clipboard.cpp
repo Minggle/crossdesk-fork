@@ -1,14 +1,28 @@
 #include "clipboard.h"
 
 #include <windows.h>
+#include <objidl.h>
+#include <algorithm>
+namespace Gdiplus {
+using std::max;
+using std::min;
+}  // namespace Gdiplus
+#include <gdiplus.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
+<<<<<<< HEAD
 #include <algorithm>
 #include <climits>
 #include <cstring>
+=======
+#include <cstddef>
+#include <cstring>
+#include <memory>
+>>>>>>> d5f2583b (feat(clipboard): add cross-platform desktop clipboard image sync)
 #include <string>
 
+#include "clipboard_image_protocol.h"
 #include "platform/clipboard_backend.h"
 #include "rd_log.h"
 #include "filesystem_utf8.h"
@@ -29,11 +43,90 @@ struct CloseClipboardOnExit {
 };
 
 HWND ClipboardOwnerWindow() {
+  // OpenClipboard(NULL) cannot own a clipboard after EmptyClipboard().
   static HWND owner = CreateWindowExW(0, L"STATIC", L"CrossDesk clipboard",
       0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
   return owner;
 }
 
+constexpr CLSID kPngEncoderClsid = {
+    0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
+
+bool EnsureGdiplusInitialized() {
+  static const bool initialized = []() {
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token = 0;
+    return Gdiplus::GdiplusStartup(&token, &input, nullptr) == Gdiplus::Ok;
+  }();
+  return initialized;
+}
+
+std::string EncodeBitmapToPng(Gdiplus::Bitmap* bitmap) {
+  if (!bitmap || bitmap->GetLastStatus() != Gdiplus::Ok ||
+      bitmap->GetWidth() == 0 || bitmap->GetHeight() == 0) {
+    return {};
+  }
+  IStream* stream = nullptr;
+  if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) || !stream) {
+    return {};
+  }
+  std::string result;
+  if (bitmap->Save(stream, &kPngEncoderClsid, nullptr) == Gdiplus::Ok) {
+    HGLOBAL hglobal = nullptr;
+    if (SUCCEEDED(GetHGlobalFromStream(stream, &hglobal)) && hglobal) {
+      const SIZE_T size = GlobalSize(hglobal);
+      if (size > 0 && size <= clipboard_image::kMaxImageBytes) {
+        if (const void* locked = GlobalLock(hglobal)) {
+          const std::string_view view(static_cast<const char*>(locked), size);
+          if (clipboard_image::ValidPng(view)) {
+            result.assign(view.data(), view.size());
+          }
+          GlobalUnlock(hglobal);
+        }
+      }
+    }
+  }
+  stream->Release();
+  return result;
+}
+
+std::unique_ptr<Gdiplus::Bitmap> BitmapFromClipboardDib(HANDLE handle) {
+  if (!handle) return nullptr;
+  const SIZE_T size = GlobalSize(handle);
+  if (size < sizeof(BITMAPINFOHEADER)) return nullptr;
+  const void* locked = GlobalLock(handle);
+  if (!locked) return nullptr;
+
+  std::unique_ptr<Gdiplus::Bitmap> bitmap;
+  const auto* base = static_cast<const unsigned char*>(locked);
+  const auto* header = reinterpret_cast<const BITMAPINFOHEADER*>(base);
+  if (header->biSize >= sizeof(BITMAPINFOHEADER) && header->biSize <= size &&
+      header->biWidth > 0 && header->biHeight != 0) {
+    SIZE_T offset = header->biSize;
+    if (header->biCompression == BI_BITFIELDS &&
+        header->biSize == sizeof(BITMAPINFOHEADER)) {
+      offset += 3 * sizeof(DWORD);
+    } else if (header->biBitCount <= 8) {
+      const DWORD colors =
+          header->biClrUsed ? header->biClrUsed : (1u << header->biBitCount);
+      offset += static_cast<SIZE_T>(colors) * sizeof(RGBQUAD);
+    }
+    if (offset < size) {
+      auto* raw = Gdiplus::Bitmap::FromBITMAPINFO(
+          reinterpret_cast<const BITMAPINFO*>(base),
+          const_cast<unsigned char*>(base + offset));
+      if (raw) {
+        if (raw->GetLastStatus() == Gdiplus::Ok) {
+          bitmap.reset(raw);
+        } else {
+          delete raw;
+        }
+      }
+    }
+  }
+  GlobalUnlock(handle);
+  return bitmap;
+}
 LRESULT CALLBACK ClipboardWindowProc(HWND window, UINT message, WPARAM wparam,
                                      LPARAM lparam) {
   if (message == WM_CLIPBOARDUPDATE) {
@@ -181,6 +274,159 @@ bool Clipboard::SetFiles(const std::vector<std::string>& paths) {
     }
   }
   CloseClipboard();
+  return ok;
+}
+
+std::optional<std::string> Clipboard::GetImagePng() {
+  const UINT png_format = RegisterClipboardFormatW(L"PNG");
+  const bool has_png = png_format != 0 && IsClipboardFormatAvailable(png_format);
+  const bool has_dibv5 = IsClipboardFormatAvailable(CF_DIBV5) != FALSE;
+  const bool has_dib = IsClipboardFormatAvailable(CF_DIB) != FALSE;
+  const bool has_bitmap = IsClipboardFormatAvailable(CF_BITMAP) != FALSE;
+  if (!has_png && !has_dibv5 && !has_dib && !has_bitmap) {
+    return std::string{};
+  }
+  if (!OpenClipboard(nullptr)) return std::nullopt;
+
+  std::string result;
+  if (has_png) {
+    if (HANDLE handle = GetClipboardData(png_format)) {
+      const SIZE_T size = GlobalSize(handle);
+      if (size > 0 && size <= clipboard_image::kMaxImageBytes) {
+        if (const void* locked = GlobalLock(handle)) {
+          const std::string_view view(static_cast<const char*>(locked), size);
+          if (clipboard_image::ValidPng(view)) {
+            result.assign(view.data(), view.size());
+          }
+          GlobalUnlock(handle);
+        }
+      }
+    }
+  }
+
+  if (result.empty() && EnsureGdiplusInitialized()) {
+    std::unique_ptr<Gdiplus::Bitmap> bitmap;
+    if (has_dibv5) bitmap = BitmapFromClipboardDib(GetClipboardData(CF_DIBV5));
+    if (!bitmap && has_dib) bitmap = BitmapFromClipboardDib(GetClipboardData(CF_DIB));
+    if (!bitmap && has_bitmap) {
+      if (HBITMAP hbmp = static_cast<HBITMAP>(GetClipboardData(CF_BITMAP))) {
+        auto* raw = Gdiplus::Bitmap::FromHBITMAP(hbmp, nullptr);
+        if (raw) {
+          if (raw->GetLastStatus() == Gdiplus::Ok) bitmap.reset(raw);
+          else delete raw;
+        }
+      }
+    }
+    if (bitmap) result = EncodeBitmapToPng(bitmap.get());
+  }
+
+  CloseClipboard();
+  return result;
+}
+
+bool Clipboard::SetImagePng(const std::string& png_data) {
+  if (!clipboard_image::ValidPng(png_data) || !EnsureGdiplusInitialized()) {
+    return false;
+  }
+
+  HGLOBAL stream_mem = GlobalAlloc(GMEM_MOVEABLE, png_data.size());
+  if (!stream_mem) return false;
+  if (void* dst = GlobalLock(stream_mem)) {
+    std::memcpy(dst, png_data.data(), png_data.size());
+    GlobalUnlock(stream_mem);
+  } else {
+    GlobalFree(stream_mem);
+    return false;
+  }
+
+  IStream* stream = nullptr;
+  if (FAILED(CreateStreamOnHGlobal(stream_mem, TRUE, &stream)) || !stream) {
+    GlobalFree(stream_mem);
+    return false;
+  }
+  std::unique_ptr<Gdiplus::Bitmap> bitmap(Gdiplus::Bitmap::FromStream(stream));
+  stream->Release();
+  if (!bitmap || bitmap->GetLastStatus() != Gdiplus::Ok) return false;
+
+  const UINT width = bitmap->GetWidth();
+  const UINT height = bitmap->GetHeight();
+  if (width == 0 || height == 0 || width > 16384 || height > 16384) return false;
+
+  HGLOBAL dib_mem = nullptr;
+  Gdiplus::Rect rect(0, 0, static_cast<INT>(width), static_cast<INT>(height));
+  Gdiplus::BitmapData locked{};
+  if (bitmap->LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB,
+                       &locked) == Gdiplus::Ok) {
+    const SIZE_T row_bytes = static_cast<SIZE_T>(width) * 4;
+    const SIZE_T image_bytes = row_bytes * height;
+    dib_mem = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + image_bytes);
+    if (dib_mem) {
+      if (auto* out = static_cast<unsigned char*>(GlobalLock(dib_mem))) {
+        BITMAPINFOHEADER header{};
+        header.biSize = sizeof(BITMAPINFOHEADER);
+        header.biWidth = static_cast<LONG>(width);
+        header.biHeight = static_cast<LONG>(height);  // bottom-up DIB
+        header.biPlanes = 1;
+        header.biBitCount = 32;
+        header.biCompression = BI_RGB;
+        header.biSizeImage = static_cast<DWORD>(image_bytes);
+        std::memcpy(out, &header, sizeof(header));
+        unsigned char* dst_pixels = out + sizeof(header);
+        const auto* src_base = static_cast<const unsigned char*>(locked.Scan0);
+        for (UINT y = 0; y < height; ++y) {
+          const unsigned char* src_row = src_base + static_cast<std::ptrdiff_t>(y) * locked.Stride;
+          unsigned char* dst_row = dst_pixels + static_cast<SIZE_T>(height - 1 - y) * row_bytes;
+          std::memcpy(dst_row, src_row, row_bytes);
+        }
+        GlobalUnlock(dib_mem);
+      } else {
+        GlobalFree(dib_mem);
+        dib_mem = nullptr;
+      }
+    }
+    bitmap->UnlockBits(&locked);
+  }
+
+  HGLOBAL png_mem = GlobalAlloc(GMEM_MOVEABLE, png_data.size());
+  if (png_mem) {
+    if (void* dst = GlobalLock(png_mem)) {
+      std::memcpy(dst, png_data.data(), png_data.size());
+      GlobalUnlock(png_mem);
+    } else {
+      GlobalFree(png_mem);
+      png_mem = nullptr;
+    }
+  }
+  if (!dib_mem && !png_mem) return false;
+
+  HWND owner = ClipboardOwnerWindow();
+  if (!owner || !OpenClipboard(owner)) {
+    if (dib_mem) GlobalFree(dib_mem);
+    if (png_mem) GlobalFree(png_mem);
+    return false;
+  }
+
+  bool ok = EmptyClipboard() != FALSE;
+  if (ok) {
+    bool wrote_any = false;
+    if (dib_mem) {
+      if (SetClipboardData(CF_DIB, dib_mem)) {
+        dib_mem = nullptr;
+        wrote_any = true;
+      }
+    }
+    const UINT png_format = RegisterClipboardFormatW(L"PNG");
+    if (png_mem && png_format != 0) {
+      if (SetClipboardData(png_format, png_mem)) {
+        png_mem = nullptr;
+        wrote_any = true;
+      }
+    }
+    ok = wrote_any;
+  }
+  CloseClipboard();
+  if (dib_mem) GlobalFree(dib_mem);
+  if (png_mem) GlobalFree(png_mem);
   return ok;
 }
 
