@@ -92,6 +92,32 @@ jobs:
           xmake f --target_minver=${MACOSX_DEPLOYMENT_TARGET} --CROSSDESK_VERSION=${VERSION_NUM} --USE_CUDA=false -vyD
           xmake b -vy crossdesk
 
+      - name: Import custom macOS signing certificate
+        shell: bash
+        env:
+          P12_BASE64: ${{ secrets.MACOS_SIGN_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          if [[ -z "${P12_BASE64}" || -z "${P12_PASSWORD}" || -z "${SIGN_IDENTITY}" ]]; then
+            echo "Custom macOS signing secrets not configured; falling back to ad-hoc signing."
+            exit 0
+          fi
+          KEYCHAIN_PATH="${RUNNER_TEMP}/crossdesk-sign.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -hex 24)"
+          P12_PATH="${RUNNER_TEMP}/crossdesk-sign.p12"
+          printf '%s' "${P12_BASE64}" | base64 --decode > "${P12_PATH}"
+          security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+          security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security import "${P12_PATH}" -k "${KEYCHAIN_PATH}" -P "${P12_PASSWORD}" -T /usr/bin/codesign
+          security list-keychains -d user -s "${KEYCHAIN_PATH}" $(security list-keychains -d user | tr -d '"')
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          rm -f "${P12_PATH}"
+          echo "CROSSDESK_MACOS_SIGN_IDENTITY=${SIGN_IDENTITY}" >> "$GITHUB_ENV"
+          echo "CROSSDESK_MACOS_KEYCHAIN=${KEYCHAIN_PATH}" >> "$GITHUB_ENV"
+          echo "Imported custom macOS signing identity: ${SIGN_IDENTITY}"
+
       - name: Package CrossDesk app
         run: |
           chmod +x ./apps/desktop/scripts/macos/pkg_arm64.sh
@@ -109,7 +135,17 @@ jobs:
             echo "CrossDesk.app is missing from ${PACKAGE_FILE}" >&2
             exit 1
           fi
-          ./apps/desktop/scripts/macos/verify_app.sh "${APP_PATH}" "arm64" "${EXPECTED_MACOS_SDK}"
+          ./apps/desktop/scripts/macos/verify_app.sh "${APP_PATH}" "arm64"
+          codesign -d -r- "${APP_PATH}"
+
+      - name: Clean up signing keychain
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${CROSSDESK_MACOS_KEYCHAIN:-}" && -f "${CROSSDESK_MACOS_KEYCHAIN}" ]]; then
+            security delete-keychain "${CROSSDESK_MACOS_KEYCHAIN}" || true
+          fi
+          rm -f "${RUNNER_TEMP}/crossdesk-sign.p12"
 
       - name: Upload macOS arm64 artifact
         uses: actions/upload-artifact@v6

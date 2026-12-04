@@ -21,8 +21,9 @@ case "$SIGN_IDENTITY" in
         APP_ARGS+=(--entitlements "$SCRIPT_DIR/entitlements.plist")
         ;;
     *)
-        echo "CROSSDESK_MACOS_SIGN_IDENTITY must be a full Developer ID Application name or '-'." >&2
-        exit 1
+        # Custom self-signed code signing identity for stable TCC designated
+        # requirement across upgrades without an Apple Developer account.
+        SIGN_ARGS+=(--timestamp=none)
         ;;
 esac
 
