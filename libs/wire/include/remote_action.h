@@ -183,6 +183,8 @@ struct HostInfo {
   bool supports_file_browser;
   bool supports_file_clipboard;
   int file_clipboard_version;
+  bool supports_image_clipboard;
+  int image_clipboard_version;
 };
 
 struct ServiceStatus {

@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 
+#include "clipboard_image_protocol.h"
 #include "platform/clipboard_backend.h"
 #include "rd_log.h"
 #include "clipboard_file_uri.h"
@@ -190,6 +191,38 @@ bool Clipboard::SetFiles(const std::vector<std::string>& paths) {
         *size = value.size(); return value.data();
       }, nullptr, payload.get(), types, 2);
   if (ok) offered = std::move(payload);
+  else SDL_ClearClipboardData();
+  return ok;
+}
+
+std::optional<std::string> Clipboard::GetImagePng() {
+  if (!SDL_HasClipboardData("image/png")) return std::string{};
+  size_t size = 0;
+  void* data = SDL_GetClipboardData("image/png", &size);
+  if (!data) return std::nullopt;
+  std::string png;
+  const std::string_view view(static_cast<const char*>(data), size);
+  if (clipboard_image::ValidPng(view)) {
+    png.assign(view.data(), view.size());
+  }
+  SDL_free(data);
+  return png;
+}
+
+bool Clipboard::SetImagePng(const std::string& png_data) {
+  if (!clipboard_image::ValidPng(png_data)) return false;
+  static std::unique_ptr<std::string> offered_image;
+  auto payload = std::make_unique<std::string>(png_data);
+  const char* types[] = {"image/png"};
+  const bool ok = SDL_SetClipboardData(
+      [](void* user, const char* type, size_t* size) -> const void* {
+        if (!type || std::string_view(type) != "image/png") return nullptr;
+        auto* value = static_cast<std::string*>(user);
+        *size = value->size();
+        return value->data();
+      },
+      nullptr, payload.get(), types, 1);
+  if (ok) offered_image = std::move(payload);
   else SDL_ClearClipboardData();
   return ok;
 }

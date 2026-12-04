@@ -10,6 +10,7 @@
 
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
+#include "clipboard_image_protocol.h"
 #include "web_clipboard_protocol.h"
 #include "clipboard.h"
 
@@ -50,6 +51,7 @@ void ClipboardController::Initialize() {
   last_files_.clear();
   local_files_ = false;
   deferred_file_session_.reset();
+  ClearImageState();
 
   events_enabled_.store(true, std::memory_order_release);
 }
@@ -57,6 +59,7 @@ void ClipboardController::Initialize() {
 void ClipboardController::Shutdown() {
   events_enabled_.store(false, std::memory_order_release);
   StopFiles();
+  StopImages();
   deferred_local_session_.reset();
   {
     std::lock_guard lock(web_sessions_mutex_);
@@ -249,6 +252,7 @@ void ClipboardController::ApplyPendingRemoteText() {
     return;
   }
   ApplyPendingWrite();
+  ApplyPendingImage();
   ApplyPendingFiles();
   std::deque<std::function<void(std::optional<std::string>)>> reads;
   {
@@ -311,6 +315,7 @@ bool ClipboardController::SetLocalTextWithoutSync(std::string text) {
   ++clipboard_revision_;
   last_files_.clear(); local_files_ = false;
   deferred_file_session_.reset();
+  ClearImageState();
   SendLocalFiles(true);
   deferred_local_session_.reset();
   return true;
@@ -342,6 +347,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
       local_files_ = false;
       deferred_file_session_.reset();
       deferred_local_session_.reset();
+      ClearImageState();
       SendLocalFiles(true);
     }
     next_poll_ = {};
@@ -360,6 +366,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   next_poll_ = now + poll_interval;
   if (change && sampled_change_ == change) {
     if (local_files_) SendLocalFiles(false);
+    else if (!deferred_local_image_.empty()) SendDeferredLocalImage();
     else SendDeferredLocalText();
     return;
   }
@@ -384,6 +391,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
       if (!baseline) ++clipboard_revision_;
       last_files_ = std::move(files); last_text_.clear(); local_files_ = !baseline;
       deferred_local_session_.reset(); deferred_file_session_.reset();
+      ClearImageState();
     }
     if (!baseline) SendLocalFiles(changed);
     return;
@@ -394,41 +402,69 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
     last_files_.clear(); local_files_ = false; deferred_file_session_.reset();
     SendLocalFiles(true);
   }
-  if (!SDL_HasClipboardText()) {
+  std::string text;
+  if (SDL_HasClipboardText()) {
+    char *clipboard_text = SDL_GetClipboardText();
+    if (!clipboard_text) {
+      LOG_WARN("Failed to read local clipboard text: {}", SDL_GetError());
+      return;
+    }
+    text.assign(clipboard_text);
+    SDL_free(clipboard_text);
+  }
+
+  if (!text.empty()) {
     sampled_change_ = change;
-    if (!last_text_.empty()) ++clipboard_revision_;
+    ClearImageState();
+    if (text == last_text_) {
+      SendDeferredLocalText();
+      return;
+    }
+
+    // Record the value before sending. Duplicate SDL notifications and a
+    // remote write of the same value must not create a clipboard feedback loop.
+    last_text_ = std::move(text);
+    deferred_local_session_.reset();
+    if (baseline) return;
+    ++clipboard_revision_;
+    if (last_text_.size() > kMaxClipboardTextBytes) {
+      LOG_WARN("Ignore oversized local clipboard text: {} bytes", last_text_.size());
+      return;
+    }
+
+    SendToPeers(last_text_);
+    return;
+  }
+
+#ifndef __OHOS__
+  auto image_snapshot = Clipboard::GetImagePng();
+  if (!image_snapshot) return;
+  if (!image_snapshot->empty()) {
+    sampled_change_ = change;
+    const uint64_t hash = clipboard_image::HashBytes(*image_snapshot);
+    const std::size_t size = image_snapshot->size();
+    if (hash == last_image_hash_ && size == last_image_size_) {
+      SendDeferredLocalImage();
+      return;
+    }
+    last_image_hash_ = hash;
+    last_image_size_ = size;
     last_text_.clear();
     deferred_local_session_.reset();
+    deferred_local_image_.clear();
+    deferred_image_session_.reset();
+    if (baseline) return;
+    ++clipboard_revision_;
+    SendImageToPeers(*image_snapshot);
     return;
   }
+#endif
 
-  char *clipboard_text = SDL_GetClipboardText();
-  if (!clipboard_text) {
-    LOG_WARN("Failed to read local clipboard text: {}", SDL_GetError());
-    return;
-  }
-
-  std::string text(clipboard_text);
-  SDL_free(clipboard_text);
   sampled_change_ = change;
-  if (text == last_text_) {
-    SendDeferredLocalText();
-    return;
-  }
-
-  // Record the value before sending. Duplicate SDL notifications and a
-  // remote write of the same value must not create a clipboard feedback loop.
-  last_text_ = std::move(text);
+  if (!last_text_.empty() || last_image_size_ > 0) ++clipboard_revision_;
+  last_text_.clear();
   deferred_local_session_.reset();
-  if (baseline) return;
-  ++clipboard_revision_;
-  if (last_text_.empty()) return;
-  if (last_text_.size() > kMaxClipboardTextBytes) {
-    LOG_WARN("Ignore oversized local clipboard text: {} bytes", last_text_.size());
-    return;
-  }
-
-  SendToPeers(last_text_);
+  ClearImageState();
 }
 
 void ClipboardController::SendDeferredLocalText() {

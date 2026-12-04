@@ -719,6 +719,8 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
 #ifndef __OHOS__
   action.i.supports_file_clipboard = UserSessionFeaturesAvailable();
   action.i.file_clipboard_version = action.i.supports_file_clipboard ? 2 : 0;
+  action.i.supports_image_clipboard = UserSessionFeaturesAvailable();
+  action.i.image_clipboard_version = action.i.supports_image_clipboard ? 1 : 0;
 #endif
   for (std::size_t i = 0; i < action.i.display_num; ++i)
     LOG_INFO("Local display [{}:{}]", i + 1, action.i.display_list[i]);

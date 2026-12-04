@@ -58,6 +58,9 @@ public:
   void SetFileSupport(const std::string& remote_id, PeerEventHandler* source, bool supported);
   void ReceiveFiles(const char* data, size_t size, const std::string& remote_id,
                     PeerEventHandler* source);
+  void SetImageSupport(const std::string& remote_id, PeerEventHandler* source, bool supported);
+  void ReceiveImage(const char* data, size_t size, const std::string& remote_id,
+                    PeerEventHandler* source);
   struct FileReceiveProgress {
     uint64_t id = 0;
     ClipboardFileTransfer::ReceiveProgress transfer;
@@ -71,12 +74,20 @@ public:
 private:
   struct WebSession;
   struct FileSession;
+  struct ImageSession;
   bool FileSessionActive(const std::string& remote_id, const std::shared_ptr<FileSession>& session);
+  bool ImageSessionActive(const std::string& remote_id, const std::shared_ptr<ImageSession>& session);
   void SendLocalFiles(bool changed);
   void ApplyPendingFiles();
   void StopFiles();
   void ClearFileOffer();
   void ApplyPendingWrite();
+  void ApplyPendingImage();
+  void StopImages();
+  bool SetLocalImageWithoutSync(std::string png_data);
+  void ClearImageState();
+  void SendImageToPeers(const std::string& png_data);
+  void SendDeferredLocalImage();
   bool WebSessionActive(const std::string& remote_id,
                          const std::shared_ptr<WebSession>& session);
   int SendToController(const std::string& remote_id, const std::string& text);
@@ -103,6 +114,21 @@ private:
   std::unordered_map<std::string, std::shared_ptr<WebSession>> web_sessions_;
   std::mutex file_sessions_mutex_;
   std::unordered_map<std::string, std::shared_ptr<FileSession>> file_sessions_;
+  std::mutex image_sessions_mutex_;
+  std::unordered_map<std::string, std::shared_ptr<ImageSession>> image_sessions_;
+  std::atomic<uint32_t> next_image_transfer_id_{0};
+  struct PendingImage {
+    std::string png;
+    std::string remote_id;
+    std::weak_ptr<gui_detail::RemoteSession> session;
+    uint64_t generation = 0;
+    std::function<bool()> allowed;
+  };
+  std::optional<PendingImage> pending_remote_image_;
+  uint64_t last_image_hash_ = 0;
+  std::size_t last_image_size_ = 0;
+  std::string deferred_local_image_;
+  std::weak_ptr<gui_detail::RemoteSession> deferred_image_session_;
   std::atomic<uint64_t> clipboard_revision_{0};
   std::vector<std::string> last_files_;
   // No sample until the first eligible peer establishes a local baseline.

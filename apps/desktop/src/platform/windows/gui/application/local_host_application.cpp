@@ -39,7 +39,7 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
   if (!trusted && stream != control_data_label_) return true;
   const bool user_stream = stream == file_label_ || stream == file_feedback_label_ ||
       stream == clipboard_label_ || stream == web_clipboard::kStream ||
-      stream == kClipboardFilesStream;
+      stream == kClipboardFilesStream || stream == kClipboardImageStream;
   Json action;
   if ((stream == control_data_label_ || stream == kWebControlStream) && size <= 65536)
     action = Json::parse(data, data + size, nullptr, false);
@@ -283,6 +283,7 @@ void GuiApplication::TickLocalHost() {
           } else if (stream == file_label_ || stream == file_feedback_label_ ||
                      stream == clipboard_label_ || stream == web_clipboard::kStream ||
                      stream == kClipboardFilesStream ||
+                     stream == kClipboardImageStream ||
                      stream == control_data_label_) {
             // Forward PCM only after the user-session GUI opened its virtual cable.
             if (stream == control_data_label_ && bytes.size() <= 512) {

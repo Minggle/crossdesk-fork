@@ -34,6 +34,11 @@ class Clipboard {
   // over a file manager's accompanying text representation. No move/delete.
   static std::optional<std::vector<std::string>> GetFiles();
   static bool SetFiles(const std::vector<std::string>& paths);
+  // Main/UI thread only. Returns PNG-encoded bytes when the clipboard holds an
+  // image, an empty string when no image is present, or std::nullopt on a
+  // transient clipboard access failure.
+  static std::optional<std::string> GetImagePng();
+  static bool SetImagePng(const std::string& png_data);
   static uint64_t ChangeCount();
   // Publish metadata only. File contents are requested by an actual OS paste.
   // Keep enumerators distinct from X11 macros, including None and Success.
