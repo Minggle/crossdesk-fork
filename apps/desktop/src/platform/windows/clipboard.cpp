@@ -11,15 +11,10 @@ using std::min;
 #include <shellapi.h>
 #include <shlobj.h>
 
-<<<<<<< HEAD
-#include <algorithm>
 #include <climits>
-#include <cstring>
-=======
 #include <cstddef>
 #include <cstring>
 #include <memory>
->>>>>>> d5f2583b (feat(clipboard): add cross-platform desktop clipboard image sync)
 #include <string>
 
 #include "clipboard_image_protocol.h"
