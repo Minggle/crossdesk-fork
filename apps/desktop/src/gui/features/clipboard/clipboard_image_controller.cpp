@@ -107,7 +107,7 @@ void ClipboardController::ReceiveImage(const char* data, size_t size,
   if (completed_png.empty()) return;
 
   const auto viewer = session->controlling ? session->viewer.lock() : nullptr;
-  if (session->controlling && (!viewer || !viewer->clipboard_allowed_.load())) {
+  if (session->controlling && (!viewer || !viewer->CanSyncClipboard())) {
     return;
   }
   const uint64_t generation = viewer ? viewer->input_generation_.load() : 0;
@@ -147,7 +147,7 @@ void ClipboardController::ApplyPendingImage() {
   if (!pending->remote_id.empty()) {
     auto props = owner_.FindRemoteSession(pending->remote_id);
     if (!props || props != pending->session.lock() ||
-        !props->clipboard_allowed_.load() ||
+        !props->CanSyncClipboard() ||
         props->input_generation_.load() != pending->generation) {
       return;
     }
@@ -235,7 +235,7 @@ void ClipboardController::SendImageToPeers(const std::string& png_data) {
     if (session->controlling) {
       const auto viewer = session->viewer.lock();
       if (!viewer || !ConnectedImageViewer(*viewer)) continue;
-      if (!viewer->clipboard_allowed_.load()) {
+      if (!viewer->clipboard_focused_.load()) {
         if (viewer->stream_window_open_ && viewer->last_focused_stream_ &&
             viewer->control_mouse_) {
           deferred_image_session_ = viewer;
@@ -291,7 +291,7 @@ void ClipboardController::SendDeferredLocalImage() {
       deferred_local_image_.clear();
       return;
     }
-    if (!viewer->clipboard_allowed_.load()) return;
+    if (!viewer->clipboard_focused_.load()) return;
     remote_id = viewer->remote_id_;
   }
 
