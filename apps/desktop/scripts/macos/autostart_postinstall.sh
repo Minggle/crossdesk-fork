@@ -46,4 +46,32 @@ if [[ "$EUID" -eq 0 && -f "${SCRIPT_DIR}/updater_daemon.sh" && -f "${SCRIPT_DIR}
         fi
     fi
 fi
+
+# When installed interactively/manually via .pkg (outside updater_daemon.sh),
+# restart CrossDesk if an older instance is currently running so the updated
+# binary takes effect immediately.
+app_bundle="${2%/}/CrossDesk.app"
+if [[ "${CROSSDESK_UPDATER_DAEMON_ACTIVE:-0}" != "1" && -d "$app_bundle" ]] &&
+   /usr/bin/pgrep -x CrossDesk >/dev/null 2>&1; then
+    console_user="$(/usr/bin/stat -f '%Su' /dev/console 2>/dev/null || true)"
+    console_uid=""
+    if [[ -n "$console_user" && "$console_user" != "root" && "$console_user" != "loginwindow" ]]; then
+        console_uid="$(/usr/bin/id -u "$console_user" 2>/dev/null || true)"
+    fi
+
+    /usr/bin/pkill -x CrossDesk 2>/dev/null || true
+    waited=0
+    while /usr/bin/pgrep -x CrossDesk >/dev/null 2>&1 && [[ "$waited" -lt 25 ]]; do
+        /bin/sleep 0.2
+        waited=$((waited + 1))
+    done
+    if /usr/bin/pgrep -x CrossDesk >/dev/null 2>&1; then
+        /usr/bin/pkill -9 -x CrossDesk 2>/dev/null || true
+        /bin/sleep 0.5
+    fi
+
+    if [[ -n "$console_uid" ]]; then
+        /bin/launchctl asuser "$console_uid" /usr/bin/open -a "$app_bundle" >/dev/null 2>&1 || true
+    fi
+fi
 exit 0
