@@ -9,6 +9,8 @@
 #elif defined(__APPLE__)
 #include <IOKit/ps/IOPowerSources.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
+
+#include "platform/macos/gui/runtime/mac_app_nap_guard.h"
 #elif defined(__linux__) && !defined(__OHOS__)
 #include <SDL3/SDL_power.h>
 #include <X11/Xlib.h>
@@ -285,6 +287,7 @@ struct ScreenSharingPower::Impl {
   IOPMAssertionID display = kIOPMNullAssertionID;
   IOPMAssertionID system = kIOPMNullAssertionID;
   IOPMAssertionID user_activity = kIOPMNullAssertionID;
+  void* latency_activity = nullptr;
 
   bool StartSystem() {
     const auto result = IOPMAssertionCreateWithName(
@@ -301,6 +304,12 @@ struct ScreenSharingPower::Impl {
   }
 
   void StartDisplay() {
+    if (!latency_activity) {
+      latency_activity =
+          BeginMacLatencyCriticalActivity("CrossDesk is sharing the desktop");
+      if (!latency_activity)
+        LOG_WARN("Cannot disable macOS App Nap / timer coalescing for screen sharing");
+    }
     auto result = IOPMAssertionCreateWithName(
         kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionLevelOn,
         CFSTR("CrossDesk is sharing the desktop"), &display);
@@ -321,6 +330,10 @@ struct ScreenSharingPower::Impl {
       IOPMAssertionRelease(user_activity);
     if (display != kIOPMNullAssertionID) IOPMAssertionRelease(display);
     user_activity = display = kIOPMNullAssertionID;
+    if (latency_activity) {
+      EndMacLatencyCriticalActivity(latency_activity);
+      latency_activity = nullptr;
+    }
   }
 #elif defined(__linux__) && !defined(__OHOS__)
   DesktopInhibitor system;
