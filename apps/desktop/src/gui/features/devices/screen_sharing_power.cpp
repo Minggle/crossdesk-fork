@@ -6,6 +6,8 @@
 #include <windows.h>
 #elif defined(__APPLE__)
 #include <IOKit/pwr_mgt/IOPMLib.h>
+
+#include "platform/macos/gui/runtime/mac_app_nap_guard.h"
 #elif defined(__linux__) && !defined(__OHOS__)
 #include <X11/Xlib.h>
 #include <X11/extensions/dpms.h>
@@ -167,8 +169,15 @@ struct ScreenSharingPower::Impl {
   IOPMAssertionID display = kIOPMNullAssertionID;
   IOPMAssertionID system = kIOPMNullAssertionID;
   IOPMAssertionID user_activity = kIOPMNullAssertionID;
+  void* latency_activity = nullptr;
 
   void Start() {
+    if (!latency_activity) {
+      latency_activity =
+          BeginMacLatencyCriticalActivity("CrossDesk is sharing the desktop");
+      if (!latency_activity)
+        LOG_WARN("Cannot disable macOS App Nap / timer coalescing for screen sharing");
+    }
     const auto reason = CFSTR("CrossDesk is sharing the desktop");
     auto result = IOPMAssertionCreateWithName(
         kIOPMAssertionTypePreventUserIdleSystemSleep, kIOPMAssertionLevelOn,
@@ -196,6 +205,10 @@ struct ScreenSharingPower::Impl {
     if (display != kIOPMNullAssertionID) IOPMAssertionRelease(display);
     if (system != kIOPMNullAssertionID) IOPMAssertionRelease(system);
     user_activity = display = system = kIOPMNullAssertionID;
+    if (latency_activity) {
+      EndMacLatencyCriticalActivity(latency_activity);
+      latency_activity = nullptr;
+    }
   }
 #elif defined(__linux__) && !defined(__OHOS__)
   BusConnection session;
