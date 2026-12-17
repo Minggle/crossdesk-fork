@@ -57,7 +57,7 @@ jobs:
     runs-on: macos-15
     env:
       VERSION_NUM: ${{ needs.prepare-version.outputs.version }}
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - name: Show Xcode toolchain info
         shell: bash
@@ -69,9 +69,9 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.xmake/packages
-          key: "${{ runner.os }}-xmake-deps-arm-macos15-min14-${{ github.run_id }}"
+          key: "${{ runner.os }}-xmake-deps-arm-macos15-min13-${{ github.run_id }}"
           restore-keys: |
-            ${{ runner.os }}-xmake-deps-arm-macos15-min14-
+            ${{ runner.os }}-xmake-deps-arm-macos15-min13-
 
       - name: Checkout code
         uses: actions/checkout@v5
