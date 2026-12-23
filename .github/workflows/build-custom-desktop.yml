@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      patch: ${{ steps.version.outputs.patch }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -33,15 +34,15 @@ jobs:
         run: |
           VERSION_REF="${CROSSDESK_DESKTOP_VERSION:-$(python3 scripts/version.py show desktop --field version)}"
           VERSION_BASE="${VERSION_REF#v}"
+          MAX_PATCH=0
           if [[ "${VERSION_BASE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            MAX_PATCH=0
             while IFS= read -r tag; do
               rest="${tag#v${VERSION_BASE}-}"
               patch_part="${rest%%-*}"
               if [[ "${patch_part}" =~ ^[0-9]{1,4}$ ]] && (( 10#${patch_part} > MAX_PATCH )); then
                 MAX_PATCH=$((10#${patch_part}))
               fi
-            done < <(git tag -l "v${VERSION_BASE}-*")
+            done < <(git tag --merged HEAD -l "v${VERSION_BASE}-*")
             if (( MAX_PATCH > 0 )); then
               VERSION_BASE="${VERSION_BASE}-${MAX_PATCH}"
             fi
@@ -49,7 +50,8 @@ jobs:
           BUILD_DATE=$(TZ=Asia/Shanghai date +%Y%m%d)
           VERSION_NUM="v${VERSION_BASE}-${BUILD_DATE}"
           echo "version=${VERSION_NUM}" >> "$GITHUB_OUTPUT"
-          echo "Desktop version: ${VERSION_NUM}"
+          echo "patch=${MAX_PATCH}" >> "$GITHUB_OUTPUT"
+          echo "Desktop version: ${VERSION_NUM} (patch=${MAX_PATCH})"
 
   build-macos-arm64:
     name: Build macOS (arm64 / Apple Silicon)
