@@ -1390,7 +1390,7 @@ private struct ServerSettingsView: View {
         Section(NSLocalizedString("画面偏好", comment: "")) {
             VStack(alignment: .leading) {
                 Text(NSLocalizedString("偏好模式", comment: "")).font(.subheadline)
-                Picker(NSLocalizedString("偏好模式", comment: ""), selection: profile.videoAdaptationPolicy) {
+                Picker(NSLocalizedString("偏好模式", comment: ""), selection: profile.videoPreference) {
                     ForEach(VideoAdaptationPolicy.allCases) { policy in
                         Text(policy.title).tag(policy)
                     }

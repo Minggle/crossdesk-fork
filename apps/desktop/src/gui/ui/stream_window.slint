@@ -96,8 +96,7 @@ export global StreamStrings {
     in-out property <string> stats-in: "In";
     in-out property <string> stats-out: "Out";
     in-out property <string> stats-loss-rate: "Loss Rate";
-    in-out property <string> display-fps-label: "Display FPS";
-    in-out property <string> decode-fps-label: "Decode FPS";
+    in-out property <string> fps-label: "Frame rate";
     in-out property <string> target-fps-label: "Target FPS";
     in-out property <string> stats-resolution: "Res";
     in-out property <string> stats-video-latency: "Video latency";
@@ -441,7 +440,6 @@ component VideoSettingRow inherits StreamSettingRow {
 struct NativeCursorFrame { x: length, y: length, width: length, height: length }
 
 export global WindowsTitlebarTheme {
-    in property <bool> native-buttons;
     in-out property <color> active-background: UiTheme.surface;
     in-out property <color> active-text: UiTheme.primary-text(black);
     in-out property <color> inactive-background: UiTheme.surface;
@@ -655,7 +653,6 @@ component WindowsCaptionButton inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
-    // Windows 10 lacks the rounded Segoe Fluent Icons used by Windows 11.
     Rectangle {
         width: 10px; height: 10px;
         x: (parent.width - self.width) / 2;
@@ -689,14 +686,14 @@ component StreamTitlebar inherits Rectangle {
     callback activate-display-tab(int, bool);
     callback toggle-fullscreen();
 
-    // Paint the whole caption, leaving only native caption buttons to DWM.
+    // Paint the full caption over the video surface, including the button area.
     if root.windows-titlebar: Rectangle {
         x: 0px;
-        width: max(0px, parent.width - (WindowsTitlebarTheme.native-buttons ? root.caption-controls-width : 0px));
+        width: parent.width;
         height: parent.height;
         background: title-tabs.background;
     }
-    if root.windows-titlebar && !WindowsTitlebarTheme.native-buttons: HorizontalLayout {
+    if root.windows-titlebar: HorizontalLayout {
         x: parent.width - self.width;
         width: root.caption-controls-width;
         height: parent.height;
@@ -920,7 +917,7 @@ export component DisplayWindow inherits Window {
     preferred-height: min(540px + root.titlebar-height, root.work-area-height);
     min-width: min(240px, root.work-area-width);
     min-height: min(135px + root.titlebar-height, root.work-area-height);
-    no-frame: root.custom-titlebar || (root.windows-titlebar && WindowsTitlebarTheme.native-buttons);
+    no-frame: root.custom-titlebar;
     background: root.native-video-enabled || root.custom-titlebar || root.windows-titlebar ? transparent : black;
     Rectangle {
         width: root.width; height: root.height;
@@ -1021,7 +1018,7 @@ export component StreamWindow inherits Window {
     preferred-height: min(720px + root.titlebar-height, root.work-area-height);
     min-width: min(640px, root.work-area-width);
     min-height: min(360px + root.titlebar-height, root.work-area-height);
-    no-frame: root.custom-titlebar || (root.windows-titlebar && WindowsTitlebarTheme.native-buttons);
+    no-frame: root.custom-titlebar;
     background: root.native-video-enabled || root.draws-caption ? transparent : black;
     default-font-size: ImGuiFontStyle.base;
 
@@ -1053,6 +1050,10 @@ export component StreamWindow inherits Window {
     in property <image> frame;
     in property <bool> has-frame: false;
     in property <string> status-text: "";
+    in property <string> recovery-text;
+    in property <string> recovery-button;
+    in property <bool> recovery-retry;
+    callback retry-connection();
     in property <string> receiving-text: "";
     // A disconnect can arrive while a minimized window still holds its last frame.
     private property <bool> show-frame: root.has-frame && root.status-text == "";
@@ -1279,8 +1280,7 @@ export component StreamWindow inherits Window {
     }
     in property <bool> stats-visible: false;
     in property <[NetworkStatsRow]> stats-rows;
-    in property <string> stats-fps: "0";
-    in property <string> stats-decode-fps: "—";
+    in property <string> stats-fps: "—";
     in property <string> stats-target-fps: "—";
     in property <string> stats-resolution: "";
     in property <string> stats-video-latency: "—";
@@ -2380,7 +2380,7 @@ export component StreamWindow inherits Window {
                     0px, video.width - self.width);
 
                 left-label-width-probe := Text {
-                    text: StreamStrings.display-fps-label + "\n" + StreamStrings.stats-video-latency
+                    text: StreamStrings.fps-label + "\n" + StreamStrings.stats-video-latency
                         + "\n" + StreamStrings.stats-connection-mode;
                     font-size: ImGuiFontStyle.small;
                 }
@@ -2595,7 +2595,7 @@ export component StreamWindow inherits Window {
                             : StreamStrings.stats-encryption-disabled,
                     ];
                     for label[index] in [
-                        StreamStrings.display-fps-label, StreamStrings.stats-resolution, StreamStrings.stats-video-latency,
+                        StreamStrings.fps-label, StreamStrings.stats-resolution, StreamStrings.stats-video-latency,
                         StreamStrings.stats-connection-latency, StreamStrings.stats-connection-mode,
                         StreamStrings.stats-encryption,
                     ]: Rectangle {
@@ -2690,18 +2690,12 @@ export component StreamWindow inherits Window {
                     y: clamp(self.pointer-y + 16px + self.height <= video.height - 4px
                         ? self.pointer-y + 16px : self.pointer-y - self.height - 8px,
                         4px, video.height - self.height - 4px) - stats-panel.y;
-                    private property <length> label-width: max(target-row.label-text-width, decode-row.label-text-width);
-                    width: self.label-width + max(24px, target-row.value-text-width, decode-row.value-text-width) + 28px;
-                    height: decode-row.y + decode-row.height + 6px;
+                    width: target-row.label-text-width + max(24px, target-row.value-text-width) + 28px;
+                    height: target-row.y + target-row.height + 6px;
                     target-row := DetailPopupRow {
                         x: 10px; y: 6px; width: parent.width - 20px;
                         label: StreamStrings.target-fps-label; value: root.stats-target-fps;
-                        label-width: fps-tip.label-width;
-                    }
-                    decode-row := DetailPopupRow {
-                        x: target-row.x; y: target-row.y + target-row.height; width: target-row.width;
-                        label: StreamStrings.decode-fps-label; value: root.stats-decode-fps;
-                        label-width: fps-tip.label-width;
+                        label-width: self.label-text-width;
                     }
                 }
             }
@@ -3237,6 +3231,41 @@ export component StreamWindow inherits Window {
                 root.pointer-shift = event.modifiers.shift;
                 root.scroll-input(event.delta-x, event.delta-y, 0px, 0px);
                 accept
+            }
+        }
+
+        if root.recovery-text != "": Rectangle {
+            z: 202;
+            y: root.titlebar-height;
+            width: parent.width;
+            height: parent.height - self.y;
+            background: #13171e;
+            TouchArea { }
+            Text {
+                x: 24px; width: parent.width - 48px;
+                y: parent.height / 2 - self.height - 12px;
+                height: self.preferred-height;
+                text: root.recovery-text;
+                wrap: word-wrap;
+                color: white;
+                font-size: ImGuiFontStyle.prominent;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                y: parent.height / 2 + 12px;
+                height: 36px;
+                spacing: 12px;
+                alignment: center;
+                SecondaryButton {
+                    width: 136px;
+                    text: root.recovery-retry ? StreamStrings.window-close : StreamStrings.cancel;
+                    clicked => { root.disconnect(); }
+                }
+                if root.recovery-retry: PrimaryButton {
+                    width: 156px;
+                    text: root.recovery-button;
+                    clicked => { root.retry-connection(); }
+                }
             }
         }
 

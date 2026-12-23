@@ -82,9 +82,11 @@ static int ResolveVkCodeFromMacEvent(CGEventRef event, CGKeyCode key_code) {
   return count ? VkCodeFromUnicode(chars[0]) : -1;
 }
 
-static uint32_t WindowsTypingScanCode(CGKeyCode key, CGEventRef event) {
+KeyboardKey PlatformKeyboardCapturer::ResolveTypingKey(CGKeyCode key, CGEventRef event) {
   // PC set 1 by Mac key position. A VK alone would be looked up again in
   // the Windows layout, e.g. sending French A as VK_Q would type Q.
+  if (key == kVK_JIS_Yen) return {0xDC, 0x7D};         // IntlYen
+  if (key == kVK_JIS_Underscore) return {0xE2, 0x73};  // IntlRo
   static constexpr uint8_t scans[] = {
       0x1E, 0x1F, 0x20, 0x21, 0x23, 0x22, 0x2C, 0x2D,  // A S D F H G Z X
       0x2E, 0x2F, 0x56, 0x30, 0x10, 0x11, 0x12, 0x13,  // C V ISO B Q W E R
@@ -94,9 +96,10 @@ static uint32_t WindowsTypingScanCode(CGKeyCode key, CGEventRef event) {
       0x25, 0x27, 0x2B, 0x33, 0x35, 0x31, 0x32, 0x34,  // K ; \ , / N M .
       0x00, 0x00, 0x29,                                // Tab Space Grave
   };
-  if (key >= std::size(scans) || !scans[key]) return 0;
+  if (key >= std::size(scans) || !scans[key]) return {};
+  const int vk = ResolveVkCodeFromMacEvent(event, key);
   auto source = TISCopyCurrentKeyboardLayoutInputSource();
-  if (!source) return 0;
+  if (!source) return {vk};
   auto id = TISGetInputSourceProperty(source, kTISPropertyInputSourceID);
   const bool us = id && (CFEqual(id, CFSTR("com.apple.keylayout.US")) ||
                          CFEqual(id, CFSTR("com.apple.keylayout.ABC")));
@@ -120,7 +123,7 @@ static uint32_t WindowsTypingScanCode(CGKeyCode key, CGEventRef event) {
     if (iso) scan = key == kVK_ISO_Section ? 0x29 : 0x56;
   }
   CFRelease(source);
-  return scan;
+  return {vk, scan};
 }
 
 bool PlatformKeyboardCapturer::ConsumeLocalFullscreenKey(CGKeyCode key_code,
@@ -251,9 +254,14 @@ bool PlatformKeyboardCapturer::CaptureLayoutText(CGKeyCode key, CGEventRef event
   UniChar layout_chars[32];
   UniCharCount count = 0;
   UInt32 dead = dead_key_state_;
+  // UCKeyTranslate expects Carbon modifiers. Shifting Quartz flags directly
+  // turns Caps Lock into Command and makes a physical A look like posted text.
+  const UInt32 modifiers = ((flags & kCGEventFlagMaskShift) ? shiftKey : 0) |
+                           ((flags & kCGEventFlagMaskAlphaShift) ? alphaLock : 0) |
+                           ((flags & kCGEventFlagMaskAlternate) ? optionKey : 0);
   const auto status = UCKeyTranslate(
       reinterpret_cast<const UCKeyboardLayout*>(CFDataGetBytePtr(text_layout_)), key,
-      kUCKeyActionDown, (flags >> 16) & 0xff,
+      kUCKeyActionDown, modifiers >> 8,
       CGEventGetIntegerValueField(event, kCGKeyboardEventKeyboardType),
       0, &dead, 32, &count, layout_chars);
 
@@ -378,6 +386,54 @@ void PlatformKeyboardCapturer::ForwardModifierChange(CGKeyCode key_code,
   }
 }
 
+void PlatformKeyboardCapturer::ForwardCapsLock(bool locked) {
+  caps_lock_deadline_.reset();
+  if (locked == caps_lock_flag_) return;
+  caps_lock_flag_ = locked;
+  g_on_key_action(kVkCapsLock, true, 0, false, g_user_ptr);
+  g_on_key_action(kVkCapsLock, false, 0, false, g_user_ptr);
+}
+
+void PlatformKeyboardCapturer::ObserveCapsLock(CGKeyCode key, CGEventType type,
+                                               CGEventRef event, CGEventFlags flags) {
+  if (type != kCGEventFlagsChanged &&
+      (type != kCGEventKeyDown || !caps_lock_deadline_)) return;
+  const bool locked = (flags & kCGEventFlagMaskAlphaShift) != 0;
+  const bool caps_key = type == kCGEventFlagsChanged && key == kVK_CapsLock;
+  if (CGEventGetIntegerValueField(event, kCGEventSourceUnixProcessID) != 0) {
+    // Posted events may carry incomplete flags. Only honor explicit lock changes.
+    if (caps_key) ForwardCapsLock(locked);
+    return;
+  }
+
+  // A key-down already carries the case for that key. Queue the lock first
+  // even when the key will be translated to text or consumed as a shortcut.
+  if (type == kCGEventKeyDown || (caps_key && !locked)) {
+    ForwardCapsLock(locked);
+    return;
+  }
+
+  // When Caps Lock switches input sources, a tap briefly sets AlphaShift.
+  // macOS can then clear it or latch a hold on a flags event without the
+  // Caps Lock keycode. Allow the roughly half-second hold gesture to settle.
+  if (locked == caps_lock_flag_) {
+    caps_lock_deadline_.reset();
+  } else if (!caps_lock_deadline_) {
+    caps_lock_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(550);
+  }
+}
+
+void PlatformKeyboardCapturer::FlushPendingCapsLock(std::chrono::steady_clock::time_point now) {
+  if (!caps_lock_deadline_ || now < *caps_lock_deadline_) return;
+  if (!g_on_key_action || !CaptureAllowed()) {
+    caps_lock_deadline_.reset();
+    return;
+  }
+  // The combined session can still reflect the last event the tap consumed.
+  const auto flags = CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState);
+  ForwardCapsLock((flags & kCGEventFlagMaskAlphaShift) != 0);
+}
+
 CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
                          CGEventRef event, void* userInfo) {
   (void)proxy;
@@ -416,6 +472,7 @@ CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
   const bool was_captured = keyboard_capturer->HasCapturedKey(key_code);
   keyboard_capturer->ObserveModifierFlags(flags, time, type,
       type == kCGEventFlagsChanged ? static_cast<int>(key_code) : -1);
+  keyboard_capturer->ObserveCapsLock(key_code, type, event, flags);
 
   if (type == kCGEventKeyDown || type == kCGEventKeyUp) {
     const bool is_key_down = (type == kCGEventKeyDown);
@@ -442,26 +499,14 @@ CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
       // distinguishable from the main Enter key on the remote side.
       keyboard_capturer->ForwardKey(key_code, {0x0D, 0x1C, true}, is_key_down, time, flags);
     } else {
-      const int vk_code = ResolveVkCodeFromMacEvent(event, key_code);
-      if (vk_code <= 0) return event;
-      keyboard_capturer->ForwardKey(key_code, {vk_code, WindowsTypingScanCode(key_code, event)},
-                                    is_key_down, time, flags);
+      auto key = PlatformKeyboardCapturer::ResolveTypingKey(key_code, event);
+      if (!key.key_code) key.key_code = ResolveVkCodeFromMacEvent(event, key_code);
+      if (key.key_code <= 0) return event;
+      keyboard_capturer->ForwardKey(key_code, key, is_key_down, time, flags);
     }
   } else if (type == kCGEventFlagsChanged) {
     if (key_code == kVK_Function) return event;
-
-    if (key_code == kVK_CapsLock) {
-      const bool caps_lock_state =
-          (flags & kCGEventFlagMaskAlphaShift) != 0;
-      if (caps_lock_state != keyboard_capturer->caps_lock_flag_) {
-        keyboard_capturer->caps_lock_flag_ = caps_lock_state;
-        // Each lock-state change represents a complete press of Caps Lock.
-        const int vk_code = CGKeyCodeToVkCode.at(kVK_CapsLock);
-        g_on_key_action(vk_code, true, 0, false, g_user_ptr);
-        g_on_key_action(vk_code, false, 0, false, g_user_ptr);
-      }
-      return nullptr;
-    }
+    if (key_code == kVK_CapsLock) return nullptr;
 
     keyboard_capturer->ForwardModifierChange(key_code, flags, time);
     if (!was_captured && !keyboard_capturer->HasCapturedKey(key_code)) return event;
@@ -482,6 +527,7 @@ void PlatformKeyboardCapturer::ReleaseCapturedKeys(CGEventFlags flags, CGEventTi
   dead_key_state_ = 0;
   fullscreen_shortcut_ = {};
   captured_modifier_sides_ = 0;
+  caps_lock_deadline_.reset();
   caps_lock_flag_ = (flags & kCGEventFlagMaskAlphaShift) != 0;
 }
 
@@ -602,6 +648,7 @@ int PlatformKeyboardCapturer::Unhook() {
   releases_.Reset();
   modifiers_.Reset();
   keys_.Reset();
+  caps_lock_deadline_.reset();
   last_local_event_ = 0;
   presses_.clear();
   forwarded_modifier_sides_ = 0;

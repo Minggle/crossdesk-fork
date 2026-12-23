@@ -97,6 +97,14 @@ enum ServiceCommandFlag { send_sas = 0, lock_workstation };
 // Largest relative displacement accepted from one packet, in host pixels.
 inline constexpr float kMaxRelativeMouseDelta = 10000.0f;
 
+// Legacy wheel steps are signed. Allow the CLI's 10 x 120 maximum while
+// bounding the number of button pairs X11 emits for a single action.
+inline constexpr int kMaxWheelSteps = 1200;
+
+constexpr bool ValidWheelSteps(int steps) {
+  return steps >= -kMaxWheelSteps && steps <= kMaxWheelSteps;
+}
+
 // stationary is used only in reconstructed host frames.
 enum class TouchPhase { down, move, up, cancel, stationary };
 inline constexpr int kMaxTouchContacts = 10;
@@ -146,6 +154,15 @@ struct KeyboardState {
   uint32_t seq;
   std::size_t pressed_count;
   KeyboardStateKey pressed_keys[kMaxKeyboardStateKeys];
+};
+
+// A controller can report a subset of the locks. Unknown is distinct from off.
+struct KeyboardLocks {
+  std::optional<bool> caps;
+  std::optional<bool> num;
+  std::optional<bool> scroll;
+
+  bool Empty() const { return !caps && !num && !scroll; }
 };
 
 // Optional presentation metadata. Zero preserves pre-metadata peers' behavior.
@@ -330,6 +347,10 @@ struct RemoteAction {
   // A host accepting committed text can separately request IME keystrokes.
   // Absence means the host only knows the legacy supports_text_input flag.
   std::optional<bool> prefers_ime_keys;
+
+  // Only an initial keyboard_state snapshot requests a lock state change.
+  // Absent on ordinary heartbeats, releases and legacy peers.
+  KeyboardLocks keyboard_locks;
 
   // Only hosts supporting a one-time lock advertise their disconnect policy.
   std::optional<bool> lock_on_disconnect;

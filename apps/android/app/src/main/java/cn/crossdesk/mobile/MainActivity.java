@@ -44,6 +44,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private PageHost pageHost;
     private AboutPages aboutPages;
     private AppUpdateChecker appUpdates;
+    private AppUpdateInstaller appUpdateInstaller;
     private View settingsUpdateDot, aboutUpdateDot, settingsUpdateButton, aboutUpdateRow;
     private TextView aboutUpdateLabel;
     private boolean navigatingBack;
@@ -215,6 +216,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         sessionDefaults = preferences;
         remoteVersionCheck=new RemoteVersionCheck(this::showRemoteUpdate);
         appUpdates=new AppUpdateChecker(applicationVersion(),this::renderAppUpdates);
+        appUpdateInstaller=new AppUpdateInstaller(this,this::renderAppUpdates);
         previews=RemotePreviewStore.get(this);previews.addListener(previewChanged);previews.enforceConsent();
         if (getLastNonConfigurationInstance() instanceof AnnouncementInbox inbox
                 && state != null && serverKey().equals(state.getString("themeServer"))) {
@@ -309,7 +311,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             else if(page.equals("session"))motion=PageHost.Motion.SESSION_OUT;
             else motion=navigatingBack||nextPage.equals("home")?PageHost.Motion.POP:PageHost.Motion.PUSH;
         }
-        if(root!=null)hideKeyboard();page=nextPage;
+        if(root!=null)hideKeyboard();
+        boolean leavingAbout = page.equals("about") && !nextPage.equals("about");
+        page=nextPage;
+        if(leavingAbout)appUpdateInstaller.stop();
         syncKeyboardCapture();
         // Remote controls own the IME inset. Android 11–14 otherwise also resize
         // the content, unlike Android 15's enforced edge-to-edge layout.
@@ -332,9 +337,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if(sessionPage&&Build.VERSION.SDK_INT>=30){
                 android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
                 view.setPadding(bars.left,bars.top,bars.right,bars.bottom);
-                if(controls!=null)controls.keyboardInsets(Math.max(0,insets.getInsets(WindowInsets.Type.ime()).bottom-bars.bottom),insets.isVisible(WindowInsets.Type.ime()),bars.bottom);
+                updateSessionKeyboardInsets(view,insets,bars.bottom);
             }else view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;
         });
+        if(sessionPage)observeSessionImeAnimation(safeArea);
         root.setFocusableInTouchMode(true);pageHost.show(canvas,motion);
         applySystemBars();
     }
@@ -355,6 +361,26 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         applySystemBars();
     }
 
+    private void updateSessionKeyboardInsets(View view,WindowInsets insets,int navigationBottom){
+        if(android.os.Build.VERSION.SDK_INT<30||view!=safeArea||controls==null||pictureInPictureUi||isInPictureInPictureMode())return;
+        int ime=WindowInsets.Type.ime();
+        controls.keyboardInsets(Math.max(0,insets.getInsets(ime).bottom-navigationBottom),insets.isVisible(ime),navigationBottom);
+    }
+    private void observeSessionImeAnimation(View view){
+        if(android.os.Build.VERSION.SDK_INT<30)return;
+        view.setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE){
+            @Override public WindowInsets onProgress(WindowInsets insets,List<WindowInsetsAnimation> running){return insets;}
+            @Override public void onEnd(WindowInsetsAnimation animation){
+                if((animation.getTypeMask()&WindowInsets.Type.ime())==0||view!=safeArea||
+                        controls==null||pictureInPictureUi||isInPictureInPictureMode())return;
+                // Pick up a missed child dispatch now and refresh the root's cached insets next layout.
+                view.requestApplyInsets();
+                WindowInsets insets=view.getRootWindowInsets();
+                if(insets!=null)updateSessionKeyboardInsets(view,insets,insets.getInsets(
+                        WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()).bottom);
+            }
+        });
+    }
     // Android 8–10 require system UI flags instead of WindowInsetsController.
     @SuppressWarnings("deprecation")
     private void applySystemBars() {
@@ -896,6 +922,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             }
             public void displayResolution(RemoteDisplayResolutions.Mode mode){updateDisplayResolution(mode);}
             public void videoSettings(int field, int value) {
+                if (field < 0 || field > 2) return;
                 RemoteVideoSettings.Values old = MainActivity.this.videoSettings.selection;
                 RemoteVideoSettings.Values requested = new RemoteVideoSettings.Values(
                         field == 0 ? value : old.quality, field == 1 ? value : old.frameRate,
@@ -1105,12 +1132,14 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 index -> defaults.edit().putBoolean(FIXED_PICTURE, index == 1).apply());
         edgeMode.enableSliding();
         panning.addView(edgeMode);
-        LinearLayout picture=section(content,L10n.tr("画面偏好"),MobileUi.SETTINGS_CARD_RADIUS);picture.setPadding(dp(12),dp(12),dp(12),dp(12));int preference=Math.max(0,Math.min(2,defaults.getInt("videoPreference",1)));
-        picture.addView(text(L10n.tr("偏好模式"),14,false));
-        picture.addView(segments(RemoteVideoSettings.preferences(),preference,true,index->defaults.edit().putInt("videoPreference",index).apply()));
+        LinearLayout picture = section(content, L10n.tr("画面偏好"), MobileUi.SETTINGS_CARD_RADIUS);
+        picture.setPadding(dp(12), dp(12), dp(12), dp(12));
+        RemoteVideoSettings videoDefaults = loadVideoDefaults(defaults);
+        picture.addView(text(L10n.tr("偏好模式"), 14, false));
+        picture.addView(segments(RemoteVideoSettings.preferences(), videoDefaults.selection.preference, true,
+                index -> defaults.edit().putInt("videoPreference", index).apply()));
         ui.gap(picture, 12);
         picture.addView(text(L10n.tr("画面质量"), 14, false));
-        RemoteVideoSettings videoDefaults = loadVideoDefaults(defaults);
         String[] qualities = {L10n.tr("低"), L10n.tr("中"), L10n.tr("高")};
         int recommended = videoDefaults.recommendedQuality;
         qualities[recommended] = L10n.format("{0}（推荐）", qualities[recommended]);
@@ -1404,7 +1433,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void privacyPage(){
         LinearLayout content=formPage("privacy",L10n.tr("隐私与授权"),this::settings);LinearLayout card=section(content,"");boolean consent=preferences.getBoolean("networkConsent",false);link(card,L10n.tr("授权状态"),consent?L10n.tr("已授权"):L10n.tr("未授权"),()->{});ui.divider(card);link(card,L10n.tr("隐私政策"),"",this::privacyPolicyPage);
         footer(content,L10n.tr("设备身份及选择保存的访问密码使用 Android Keystore 加密。连接记录仅保存在本机，不纳入设备备份。会话结束时清除应用内缓存的远端剪贴板文本。离开应用后通过画中画或连接通知保持会话，可在应用或通知中断开。"));
-        if(consent)content.addView(ui.action(L10n.tr("撤回联网授权"),ui.red,()->new AlertDialog.Builder(this).setTitle(L10n.tr("撤回联网授权？")).setMessage(L10n.tr("撤回后将停止远程连接、关闭画面预览保存并清除已有预览。连接记录和密码会保留，重新连接前需再次授权。")).setNegativeButton(L10n.tr("取消"),null).setPositiveButton(L10n.tr("撤回"),(d,w)->{preferences.edit().putBoolean("networkConsent",false).apply();appUpdates.setEnabled(false);previews.setEnabled(false);stopSignaling();announcementInbox.reset();privacyPage();}).show()));else content.addView(ui.primary(L10n.tr("阅读并授权"),()->consent(this::privacyPage)));
+        if(consent)content.addView(ui.action(L10n.tr("撤回联网授权"),ui.red,()->new AlertDialog.Builder(this).setTitle(L10n.tr("撤回联网授权？")).setMessage(L10n.tr("撤回后将停止远程连接、关闭画面预览保存并清除已有预览。连接记录和密码会保留，重新连接前需再次授权。")).setNegativeButton(L10n.tr("取消"),null).setPositiveButton(L10n.tr("撤回"),(d,w)->{preferences.edit().putBoolean("networkConsent",false).apply();appUpdateInstaller.stop();appUpdates.setEnabled(false);previews.setEnabled(false);stopSignaling();announcementInbox.reset();privacyPage();}).show()));else content.addView(ui.primary(L10n.tr("阅读并授权"),()->consent(this::privacyPage)));
     }
     private void privacyPolicyPage(){
         installRoot("privacy-policy",false);navigation(L10n.tr("隐私政策"),this::privacyPage);
@@ -1416,8 +1445,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     View updateDot(){View dot=new View(this);dot.setBackground(ui.background(DANGER_FILL,4));dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);return dot;}
     boolean hasNetworkConsent(){return preferences.getBoolean("networkConsent",false);}
     void checkAppUpdates(){
+        appUpdateInstaller.resetFailure();
         if(hasNetworkConsent())appUpdates.checkNow();
         else consent(appUpdates::checkNow);
+    }
+    void downloadAppUpdate(){
+        if(foreground&&hasNetworkConsent())appUpdateInstaller.start(appUpdates.updatePackage);
     }
     private void renderAppUpdates(){
         boolean available=appUpdates.updateAvailable();
@@ -1429,7 +1462,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(aboutPages!=null&&page.equals("about"))aboutPages.renderUpdates();
     }
     private AboutPages aboutPages(){
-        if(aboutPages==null)aboutPages=new AboutPages(this,ui,this::settings,appUpdates);
+        if(aboutPages==null)aboutPages=new AboutPages(this,ui,this::settings,appUpdates,appUpdateInstaller);
         return aboutPages;
     }
     private void about(){ aboutPages().show(); }
@@ -1477,6 +1510,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(appUpdateInstaller.onActivityResult(request,data))return;
         if(documentSession==null||request!=documentRequest)return;
         NativeSession source=documentSession;java.io.File saved=documentToSave;
         documentSession=null;documentToSave=null;mainHandler.removeCallbacks(documentTimeout);
@@ -1668,6 +1702,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         try{history.save(serverKey(),connectedRemote,connectedRemote,hostPlatform,rememberPassword,pendingPassword,session.verifiedKey);}catch(Exception error){toast(L10n.tr("密码保存失败，本次连接仍可使用"));}pendingPassword="";sessionScreen();
         windowsUnlockChanged();
         if (session.isViewOnly()) controls.showViewOnlyNotice();
+        restoreMicrophoneIfReady();
         if(!canUsePictureInPicture())prepareBackgroundSession(true);
         if(videoSettings.supported&&videoSettings.requestId==0)updateVideoSettings(videoSettings.selection, 0);
         if(foreground&&preferences.getBoolean("networkConsent",false))remoteVersionCheck.connected();
@@ -1781,6 +1816,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if(controls!=null)controls.videoSettings(videoSettings);
             if(videoSettings.supported&&!wasSupported)updateVideoSettings(videoSettings.selection, 0);
             if(foreground&&preferences.getBoolean("networkConsent",false))remoteVersionCheck.hostInfo(info);
+            restoreMicrophoneIfReady();
         }
     }
     private void dismissWindowsUnlock() {
@@ -1850,9 +1886,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private static final int MICROPHONE_PERMISSION = 44;
     private NativeSession microphonePermissionSession;
     private long microphonePermissionRequest;
+    private void restoreMicrophoneIfReady() {
+        if (session != null && ready && foreground && !pictureInPictureUi && !isInPictureInPictureMode() &&
+                !isFinishing() && hasNetworkConsent()) session.restoreMicrophoneIfReady();
+    }
     private void toggleMicrophone() {
         if (session == null || !ready || !foreground || pictureInPictureUi) return;
-        if (session.microphonePending()) { session.stopMicrophone(); return; }
+        if (session.microphonePending()) { session.disableMicrophone(); return; }
         long request = session.beginMicrophone();
         if (request == 0) return;
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -2172,7 +2212,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     // onStart marks a new visit; focus/resume callbacks must not reopen a refused notice.
     @Override protected void onPause(){resumed=false;updateClipboardFocus();dismissWindowsUnlock();if(session!=null)session.setUnlockForeground(false);syncKeyboardCapture();releaseKeys();if(controls!=null)controls.cancelMouseInput();if(video!=null)video.releaseMouse();super.onPause();}
     @Override protected void onStart(){super.onStart();foreground=true;restoreBackgroundSession();appUpdates.setEnabled(hasNetworkConsent());if(!skipThemeConsent&&!hasNetworkConsent())consent(this::renderSignaling);skipThemeConsent=false;ensureSignaling();showConnectionMessage();}
-    @Override protected void onStop(){if(session!=null)session.stopMicrophone();dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;appUpdates.setEnabled(false);if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
+    @Override protected void onStop(){if(session!=null)session.stopMicrophone();dismissPrivacyUnlockDialog();if(controls!=null)controls.closeKeyboard();foreground=false;appUpdateInstaller.stop();appUpdates.setEnabled(false);if(privacyDialog!=null)privacyDialog.dismiss();pageHost.finish();
         markSignalingBackgrounded();
         if(connectionDialog!=null)connectionDialog.dismiss();
         // Closing native PiP is an explicit end, not a request for invisible
@@ -2189,6 +2229,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }else if(documentSession==null||documentSession!=session||isFinishing()){if(session!=null)end(isFinishing()?"":L10n.tr("远程窗口已关闭，或后台保活未能启动，会话已结束"));stopSignaling();}
         super.onStop();}
     @Override protected void onDestroy(){
+        appUpdateInstaller.close();
         if (clipboardDialog != null) clipboardDialog.dismiss();
         if (Build.VERSION.SDK_INT>=35) unregisterReceiver(systemAppearance);
         releaseKeys();

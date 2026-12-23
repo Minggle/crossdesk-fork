@@ -131,7 +131,8 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/screen_lock.cpp",
                 "apps/desktop/src/platform/windows/desktop_automation.cpp",
                 "apps/desktop/src/platform/windows/drop_directory.cpp")
-            add_syslinks("Advapi32", "Wtsapi32", "Ole32", "OleAut32", "Uiautomationcore", "Shell32", "Uuid", {public = true})
+            add_syslinks("Advapi32", "Wtsapi32", "Ole32", "OleAut32", "Uiautomationcore", "Shell32", "Uuid",
+                "PowrProf", {public = true})
         elseif is_os("macosx") then
             add_files("apps/desktop/src/platform/macos/system_info.cpp",
                 "apps/desktop/src/platform/macos/screen_lock.cpp",
@@ -658,7 +659,7 @@ function setup_targets()
         end
 
     target("updater_core")
-        add_deps("https_proxy")
+        add_deps("https_proxy", "private_file")
         set_kind("static")
         add_packages("openssl3", "nlohmann_json")
         add_deps("crossdesk_wire")
@@ -853,6 +854,8 @@ function setup_targets()
             add_syslinks("fribidi", {public = true})
             add_deps("headless_console")
             add_files("apps/desktop/src/platform/linux/linux_unlock.cpp",
+                "apps/desktop/src/platform/linux/x11_greeter.cpp",
+                "apps/desktop/src/platform/linux/gui/x11_login_application.cpp",
                 "apps/desktop/src/platform/linux/device_cli.cpp")
             add_syslinks("systemd", {public = true})
             remove_files("apps/desktop/src/gui/features/devices/virtual_microphone.cpp")

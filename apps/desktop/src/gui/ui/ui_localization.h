@@ -296,6 +296,7 @@ inline int ApplyMainWindowStrings(
   strings.set_download(Text(localization::manual_download[language]));
   strings.set_install_update(Text(localization::install_update[language]));
   strings.set_retry_update(Text(localization::retry_update[language]));
+  strings.set_update_waiting(Text(localization::update_download_retry[language]));
   strings.set_install_update_confirm(
       Text(localization::install_update_confirm[language]));
   strings.set_input_password(Text(localization::input_password[language]));
@@ -463,8 +464,7 @@ inline int ApplyStreamWindowStrings(
   strings.set_stats_in(Text(localization::in[language]));
   strings.set_stats_out(Text(localization::out[language]));
   strings.set_stats_loss_rate(Text(localization::loss_rate[language]));
-  strings.set_display_fps_label(Text(localization::Literal("显示帧率", language)));
-  strings.set_decode_fps_label(Text(localization::Literal("解码帧率", language)));
+  strings.set_fps_label(Text(localization::Literal("帧率", language)));
   strings.set_target_fps_label(Text(localization::Literal("目标帧率", language)));
   strings.set_stats_resolution(Text(localization::resolution[language]));
   strings.set_stats_video_latency(Text(localization::video_latency[language]));
