@@ -53,6 +53,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   std::optional<int> TryStop();
   bool Running() const { return running_.load(); }
   void SetCaptureNeeded(std::function<bool()> needed) { capture_needed_ = std::move(needed); }
+  void SetWaitingForVdd(std::function<bool()> waiting) { waiting_for_vdd_ = std::move(waiting); }
   void SetCaptureFrameRate(int fps) override;
   const char* CaptureMethod() const override { return delivered_method_.load(); }
   // Desktop controllers draw their local pointer. Prepare a separate image for
@@ -108,6 +109,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   CaptureDib web_cursor_patch_;
   std::vector<uint8_t> web_cursor_nv12_;  // Borrowed through the synchronous send.
   bool PrepareUnattendedDisplay();
+  bool DeferHeadlessCapture();
   void UpdateNativeCursor(ScreenCapturer* backend);
   void ReleaseNativeCursor();
   std::unique_ptr<PrivacyCursorGuard> native_cursor_guard_;
@@ -131,6 +133,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   std::atomic<bool> native_output_error_logged_{false};
   std::atomic<bool> running_{false};
   std::function<bool()> capture_needed_;  // Set before Start.
+  std::function<bool()> waiting_for_vdd_;
   std::atomic<ULONGLONG> last_capture_progress_tick_{0};
   std::atomic<ULONGLONG> last_backend_delivery_tick_{0};
   std::atomic<bool> backend_reset_pending_{false};
@@ -168,7 +171,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   ULONGLONG last_virtual_adoption_tick_ = 0;
   ULONGLONG physical_display_since_ = 0;
   // A phantom desktop can return on the same DISPLAYn without ever acquiring
-  // usbmmidd. Remember that transition independently of virtual ownership.
+  // VDD. Remember that transition independently of virtual ownership.
   bool physical_mode_recovery_pending_ = false;
   unsigned physical_mode_restore_attempts_ = 0;
   // Protected by alias_mutex_. The virtual screen and then the returning

@@ -12,6 +12,7 @@
 #include <chrono>
 #include <ctime>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -30,6 +31,7 @@
 #include "platform/windows/executable_path.h"
 #include "rd_log.h"
 #include "session_helper_shared.h"
+#include "../virtual_display/vdd_display.h"
 #include "session_ui_processes.h"
 #include "secure_text_input.h"
 #include "unattended_config.h"
@@ -303,12 +305,13 @@ ServiceInstallResult GrantCrossDeskServiceStartAccessToAuthenticatedUsers(SC_HAN
 
 std::string QueryNamedPipeMessage(const std::wstring& pipe_name,
                                   const std::string& command,
-                                  DWORD timeout_ms) {
+                                  DWORD timeout_ms,
+                                  bool (*on_missing)(ULONGLONG) = nullptr) {
   std::vector<uint8_t> response;
   std::string error;
   DWORD code = ERROR_SUCCESS;
   if (!QueryNamedPipeWithDeadline(pipe_name, command, timeout_ms,
-                                  &response, &error, &code)) {
+                                  &response, &error, &code, on_missing)) {
     return BuildErrorJson(error.c_str(), code);
   }
   return std::string(response.begin(), response.end());
@@ -1406,7 +1409,15 @@ int CrossDeskServiceHost::RunServiceLoop(bool as_service) {
               << std::endl;
   }
 
+  // VDD device handles require administrator access. Keep their lifetimes
+  // independent of the input pipe and the user-token session helper.
+  std::thread headless(RunVddBroker, stop_event_, VddRole::headless, 0);
+  std::thread privacy(RunVddBroker, stop_event_, VddRole::privacy, 0);
+  std::thread extended(RunVddBroker, stop_event_, VddRole::extended, 0);
   WaitForSingleObject(stop_event_, INFINITE);
+  headless.join();
+  privacy.join();
+  extended.join();
 
   if (as_service) {
     ReportServiceStatus(SERVICE_STOP_PENDING, NO_ERROR, 20000);
@@ -3182,13 +3193,51 @@ std::string QueryCrossDeskService(const std::string& command,
 }
 
 namespace {
+bool StartMissingInputService(ULONGLONG deadline) {
+  // StartService can block behind another SCM operation. Share only the
+  // startup attempt, never the input command, and keep the caller's deadline.
+  static std::mutex mutex;
+  static std::shared_future<bool> startup;
+  static ULONGLONG retry_at = 0;
+  std::shared_future<bool> attempt;
+  {
+    std::lock_guard lock(mutex);
+    const auto now = GetTickCount64();
+    if (now >= deadline) return false;
+    if (!startup.valid() ||
+        (now >= retry_at &&
+         startup.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready)) {
+      // A portable installation can have no service. Avoid querying the
+      // service manager on every pointer event in that case.
+      retry_at = now + 5000;
+      startup = std::async(std::launch::async, [deadline] {
+        platform::SingleInstanceGuard command;
+        std::string reason;
+        if (command.TryAcquire(platform::InstanceRole::kServiceCli, reason) !=
+            platform::InstanceResult::kAcquired) return false;
+        const auto path = platform::SiblingExecutablePath(L"crossdesk_service.exe");
+        if (QueryCrossDeskServiceRegistration(path.wstring()) !=
+            ServiceRegistrationState::current) {
+          LOG_WARN("Windows input requires a matching, enabled CrossDesk service");
+          return false;
+        }
+        return GetTickCount64() < deadline && StartCrossDeskService();
+      }).share();
+    }
+    attempt = startup;
+  }
+  const auto remaining = std::chrono::milliseconds(pipe_deadline_detail::Remaining(deadline));
+  return attempt.wait_for(remaining) == std::future_status::ready && attempt.get();
+}
+
 std::string QueryDesktopInput(const std::string& command, DWORD timeout_ms) {
   const ULONGLONG deadline = GetTickCount64() + timeout_ms;
   for (;;) {
     const auto now = GetTickCount64();
     if (now >= deadline) return BuildErrorJson("secure_input_helper_not_ready", ERROR_NOT_READY);
-    const std::string response = QueryCrossDeskService(
-        command, static_cast<DWORD>(deadline - now));
+    const std::string response = QueryNamedPipeMessage(
+        kCrossDeskServicePipeName, command, static_cast<DWORD>(deadline - now),
+        StartMissingInputService);
     const auto json = Json::parse(response, nullptr, false);
     if (!json.is_object() || json.value("ok", false)) return response;
     const std::string error = json.value("error", "");

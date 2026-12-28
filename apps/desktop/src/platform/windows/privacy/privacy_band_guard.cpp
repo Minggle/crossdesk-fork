@@ -17,9 +17,10 @@
 
 namespace crossdesk {
 namespace {
-PrivacyCoverStyle CoverStyle(const PrivacyScreenText& text) {
-  if (text.black_screen) return PrivacyCoverStyle::black;
-  return text.allow_local_unlock ? PrivacyCoverStyle::unlock_hint : PrivacyCoverStyle::branded;
+LONG CoverStyle(const PrivacyScreenText& text) {
+  if (text.black_screen) return static_cast<LONG>(PrivacyCoverStyle::black);
+  if (!text.unlock_shortcut) return static_cast<LONG>(PrivacyCoverStyle::branded);
+  return MAKELONG(PrivacyCoverStyle::unlock_hint, text.unlock_shortcut);
 }
 
 struct ScopedHandle {
@@ -162,7 +163,7 @@ bool PrivacyBandGuard::Start(const PrivacyScreenText& text,
                            text.locked_hint.c_str(), -1, shared_->locked_hint,
                            static_cast<int>(std::size(shared_->locked_hint))))
     return Failed("Encode locked privacy screen text", error);
-  shared_->cover_style = static_cast<LONG>(CoverStyle(text));
+  shared_->cover_style = CoverStyle(text);
   shared_->parent_pid = GetCurrentProcessId();
   HANDLE handles[] = {parent.value, stop_, ready_, mapping_};
   std::wstring bootstrap;
@@ -316,7 +317,7 @@ bool PrivacyBandGuard::Windows(std::vector<PrivacyBandWindow>& windows,
 }
 
 void PrivacyBandGuard::UpdateCoverStyle(const PrivacyScreenText& text) {
-  const LONG style = static_cast<LONG>(CoverStyle(text));
+  const LONG style = CoverStyle(text);
   if (!shared_ || InterlockedExchange(&shared_->cover_style, style) == style) return;
   std::vector<PrivacyBandWindow> windows;
   std::string error;

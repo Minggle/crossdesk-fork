@@ -17,11 +17,11 @@ PrivacyController::PrivacyController(Factory factory) {
   status_.state = PrivacyState::unsupported;
   std::strcpy(status_.reason, "Privacy screen is not available on this platform");
 #ifdef _WIN32
-  if (!factory) factory = CreateWindowsPrivacyBackend;
+  if (!factory) factory = [] { return CreateWindowsPrivacyBackend(); };
 #elif defined(__APPLE__)
   if (!factory) factory = CreateMacPrivacyBackend;
 #elif (defined(__linux__) && !defined(__OHOS__))
-  if (!factory) factory = CreateLinuxPrivacyBackend;
+  if (!factory) factory = [this] { return CreateLinuxPrivacyBackend(linux_display_); };
 #endif
   thread_ = std::thread([this, factory] { Run(factory); });
 }
@@ -52,6 +52,13 @@ PrivacyStatus PrivacyController::Snapshot() const {
 #endif
   return status;
 }
+#ifdef __APPLE__
+void PrivacyController::MacPermissionsChanged() {
+  std::lock_guard lock(mutex_);
+  last_capability_check_ = 0;
+  WakeLocked();
+}
+#endif
 bool PrivacyController::Requested() const {
   std::lock_guard lock(mutex_);
   return engaged_.load() || (automatic_enable_ && resume_after_unlock_);
@@ -65,7 +72,7 @@ bool PrivacyController::PreparingDisplayOff() const {
 void PrivacyController::SetText(const PrivacyScreenText& text) {
   std::lock_guard lock(mutex_);
   if (text_.unlock_hint == text.unlock_hint && text_.locked_hint == text.locked_hint &&
-      text_.allow_local_unlock == text.allow_local_unlock &&
+      text_.unlock_shortcut == text.unlock_shortcut &&
       text_.black_screen == text.black_screen && text_.display_off == text.display_off) return;
   if (text_.display_off != text.display_off && !engaged_.load()) last_capability_check_ = 0;
   text_ = text;
@@ -92,6 +99,9 @@ void PrivacyController::RejectCommand(const std::string& reason) {
     SetState(status_.state, reason);
   } else {
     SetState(PrivacyState::failed, reason);
+#ifdef __APPLE__
+    wake_.notify_all();
+#endif
   }
 }
 void PrivacyController::Enable(bool block_input, bool wait_for_recovery) {
@@ -203,13 +213,22 @@ void PrivacyController::CaptureDisplayLost() {
   capture_running_ = false;
   WakeLocked();
 }
+bool PrivacyController::WaitingForCaptureLocked() const {
+  if (!enable_pending_ || capture_running_) return false;
+#ifdef _WIN32
+  // A controller can restore display-off privacy between losing the physical
+  // capture and binding the window-follow VDD. Keep that request pending too.
+  if (text_.display_off) return true;
+#endif
+  return automatic_enable_;
+}
 void PrivacyController::CaptureChanged(bool running) {
   std::lock_guard lock(mutex_);
-  // Windows announces a stopped capture while preparing the first session.
-  // Keep automatic privacy pending until capture starts, within its deadline.
   // Once capture was running or backend enable began, a stop remains a fault.
-  const bool waiting_for_initial_capture =
-      automatic_enable_ && enable_pending_ && !capture_running_;
+  const bool waiting_for_initial_capture = WaitingForCaptureLocked();
+#ifdef __APPLE__
+  if (running && !capture_running_) last_capability_check_ = 0;
+#endif
   capture_running_ = running;
   if (!running && !waiting_for_initial_capture &&
       !(preparing_display_off_ && status_.state == PrivacyState::starting))
@@ -246,9 +265,24 @@ void PrivacyController::Run(Factory factory) {
     bool black_screen = false;
     uint64_t isolated_since = 0;
     uint64_t activation_tick = 0;
+#ifdef __APPLE__
+    // A failed cover must become retryable even if neither permission changes.
+    const auto retry_pending = [this] {
+      return capture_running_ && status_.state == PrivacyState::failed;
+    };
+#endif
     while (!quit_) {
-      if (last_capability_check_ == 0 ||
-          (!engaged_.load() && Now() - last_capability_check_ >= 2000)) {
+#ifdef __APPLE__
+      // Keep a live cover's capabilities intact until recovery. Poll() still
+      // checks the input tap, and activation always queries the backend.
+      const bool check_capabilities = !engaged_.load() &&
+          (last_capability_check_ == 0 ||
+           (retry_pending() && Now() - last_capability_check_ >= 2000));
+#else
+      const bool check_capabilities = last_capability_check_ == 0 ||
+          (!engaged_.load() && Now() - last_capability_check_ >= 2000);
+#endif
+      if (check_capabilities) {
         last_capability_check_ = Now();
         const auto caps = query();
         if (quit_) break;
@@ -306,7 +340,7 @@ void PrivacyController::Run(Factory factory) {
         if (!caps.overlay || (block_requested_ && !caps.block_input)) {
           FailLocked("Privacy screen unavailable: " + caps.reason);
         } else if (!capture_running_ && !caps.prepare_before_capture) {
-          if (!automatic_enable_ || Now() - started_ > 10000)
+          if (!WaitingForCaptureLocked() || Now() - started_ > 10000)
             FailLocked("No desktop capture available for privacy screen");
         } else {
           enable_pending_ = false;
@@ -352,7 +386,7 @@ void PrivacyController::Run(Factory factory) {
       lock.lock();
       if (quit_) break;
       if (monitoring && engaged_.load() && !disable_pending_) {
-        if (health.emergency_exit && text_.allow_local_unlock) {
+        if (health.emergency_exit && text_.unlock_shortcut) {
           ++status_.local_unlock_revision;
           automatic_enable_ = false;
           resume_after_unlock_ = false;
@@ -369,7 +403,10 @@ void PrivacyController::Run(Factory factory) {
                      health.verification_pending ? kVerificationPending : "Privacy screen is on");
         } else if (!enable_pending_ && status_.state == PrivacyState::starting) {
           if (display_off && health.ready && !isolated_since) isolated_since = Now();
-          if (health.ready && (!display_off || DisplayOffFrameTime() > activation_tick)) {
+          // Reusing a verified VDD does not force a new desktop present.
+          // A static desktop can keep delivering the same frame indefinitely.
+          if (health.ready && (!display_off || DisplayOffFrameTime() > activation_tick ||
+                               (capture_running_ && health.reusing_captured_output))) {
             if (display_off)
               LOG_INFO("Privacy: isolated desktop frame confirmed");
             SetState(PrivacyState::on, "Privacy screen is on");
@@ -379,6 +416,16 @@ void PrivacyController::Run(Factory factory) {
             FailLocked("Privacy screen did not become ready");
         }
       }
+#ifdef __APPLE__
+      // No native input tap needs pumping while idle.
+      if (backend_ && !engaged_.load() && !disable_pending_ && !retry_pending()) {
+        wake_.wait(lock, [&] {
+          return quit_ || engaged_.load() || disable_pending_ || retry_pending() ||
+                 text_pending_ || last_capability_check_ == 0;
+        });
+        continue;
+      }
+#endif
       if (backend_) {
         const unsigned timeout = engaged_.load() || disable_pending_ ? 25 : 2000;
         lock.unlock();

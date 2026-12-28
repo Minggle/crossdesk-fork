@@ -2,13 +2,14 @@
 #define CROSSDESK_GUI_KEYBOARD_CONTROLLER_H_
 
 #include <atomic>
-#include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -19,6 +20,7 @@
 #include "captured_keyboard_queue.h"
 #include "features/clipboard/clipboard_text_channels.h"
 #include "input_outcome.h"
+#include "local_shortcuts.h"
 #include "pending_key_releases.h"
 #include "unicode_key_packet.h"
 #include "window_shift_state.h"
@@ -29,6 +31,9 @@
 namespace crossdesk {
 
 class GuiRuntime;
+namespace gui_detail {
+struct RemoteSession;
+}
 #ifdef __APPLE__
 struct MacWindowKeyMonitor;
 #endif
@@ -48,8 +53,8 @@ public:
 #endif
   // Native capture and window key events are drained on the UI thread.
   void SendCapturedEvent(const CapturedKeyboardQueue::Event& event);
-  void SetGameModeExitHandler(std::function<bool()> handler) {
-    exit_game_mode_ = std::move(handler);
+  void SetLocalShortcutHandler(std::function<bool(shortcuts::Action)> handler) {
+    local_shortcut_ = std::move(handler);
   }
   bool TakeEscapePress() { return std::exchange(escape_pressed_, false); }
   void SendWindowKey(int key_code, bool is_down, bool shift, bool altgr = false,
@@ -67,10 +72,14 @@ public:
   bool HasPressedKeys();
   bool IsKeyPressed(int key_code);
   bool HasWindowPress(int key_code);
+  bool ShortcutHeld(int key) const {
+    return consumed_shortcuts_.count({key, false}) || consumed_shortcuts_.count({key, true});
+  }
   void SendText(const std::string& text, const std::string& relay_target = {});
   void FlushPendingPaste();
+  void FlushFilePaste();
   bool DeferPointerForPaste(const RemoteAction& action, float wheel_delta, bool precise);
-  void ForceReleasePressedKeys();
+  void ForceReleasePressedKeys(bool switching_display = false);
   void RecoverCapturedState(const CapturedKeyboardQueue::Batch& batch);
   void SendHeartbeat(bool force, KeyboardLocks locks = {});
   InputOutcome ApplyRemoteEvent(const std::string &remote_id,
@@ -108,8 +117,9 @@ private:
 #endif
   WindowShiftState::Held HeldShift();
   void ForwardWindowKey(int key_code, uint32_t scan_code, bool down, bool shift);
-  bool HandleGameModeEnter(bool down, bool extended);
-  bool IsPasteShortcut(int key_code);
+  bool HandleLocalShortcut(int key, bool down, bool extended);
+  bool IsPasteShortcut(int key_code, bool plain_only = false);
+  bool StartFilePaste(int key_code, uint64_t sequence);
   void ForwardKey(const KeyboardInput& key);
 #ifdef __APPLE__
   std::shared_ptr<MacWindowKeyMonitor> dead_key_monitor_;
@@ -130,6 +140,12 @@ private:
   void QueueAfterPaste(DeferredInput event);
   std::deque<DeferredInput> paste_queue_;
   std::shared_ptr<ClipboardWriteReceipt> paste_receipt_;
+  struct PendingFilePaste {
+    std::weak_ptr<gui_detail::RemoteSession> session;
+    std::shared_ptr<ClipboardWriteReceipt> receipt;
+    uint64_t input_generation, sequence;
+  };
+  std::optional<PendingFilePaste> file_paste_;
   std::chrono::steady_clock::time_point paste_started_;
   uint64_t paste_generation_ = 0;
   uint64_t paste_sequence_ = 0;
@@ -148,8 +164,8 @@ private:
   GuiRuntime &owner_;
   PressedKeys pressed_keys_;
   WindowShiftState window_shift_;
-  std::function<bool()> exit_game_mode_;
-  std::bitset<2> consumed_game_enter_;  // Main and keypad Enter, indexed by extended.
+  std::function<bool(shortcuts::Action)> local_shortcut_;
+  std::set<KeyboardKeyId> consumed_shortcuts_;
   bool escape_pressed_ = false;
   std::mutex pressed_keys_mutex_;
   uint32_t state_sequence_ = 0;

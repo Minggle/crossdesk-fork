@@ -4,13 +4,13 @@
 
 Start with [download and installation](../README.md#download). This guide covers connections and everyday controls. Some new features may not be included in released packages; check the notes for your version.
 
-[Installation and permissions](#installation) · [Quick start](#quick-start) · [Direct IP](#lan-direct) · [Trusted devices](#trusted-devices) · [DeskHub](#deskhub) · [Session controls](#session) · [Settings and updates](#settings) · [Mobile touch controls](#mobile-input) · [iOS](#ios) · [Android](#android) · [HarmonyOS](#harmonyos) · [Windows unattended access](#windows-service) · [Self-hosting](#self-hosting)
+[Installation and permissions](#installation) · [Quick start](#quick-start) · [Direct IP](#lan-direct) · [Trusted devices](#trusted-devices) · [DeskHub](#deskhub) · [Session controls](#session) · [Settings and updates](#settings) · [Mobile touch controls](#mobile-input) · [iOS](#ios) · [Android](#android) · [HarmonyOS](#harmonyos) · [Wake on LAN](#wake-on-lan) · [Windows unattended access](#windows-service) · [Self-hosting](#self-hosting)
 
 <a id="installation"></a>
 
 ## Installation details and permissions
 
-Windows Setup prepares the Amyuni virtual display driver and standard VB-CABLE, reusing drivers already on the host. CrossDesk attaches a virtual monitor when a headless session or privacy mode needs one. The portable edition prepares the drivers on first use.
+Windows Setup prepares [Virtual Display Driver (VDD)](https://github.com/VirtualDrivers/Virtual-Display-Driver) and standard VB-CABLE, reusing drivers already on the host. CrossDesk can attach a virtual monitor for headless sessions, privacy mode, or window matching. VDD requires x64 or ARM64 Windows. The portable edition prepares the drivers on first use.
 
 Windows may switch the default output to the virtual cable when installing VB-CABLE. CrossDesk tries to restore your previous output. If the driver requires a restart, open CrossDesk under the same account after restarting Windows to complete the check. If you ran the installer with a different administrator account, check the output for your usual account manually.
 
@@ -125,7 +125,7 @@ Click **DeskHub** at the top left of the main window to open a separate window. 
 
 1. **Add devices.** Choose **Add → Add by device ID**, enter an ID, password, and optional group, then click **Add and connect**. Credentials are saved only when you select **Remember password**. For a direct connection, choose **Add → Add by IP**, enter an IP address or hostname with an optional port, and use the remote computer’s direct IP password. Alternatively, choose **Add from recent** and import multiple records; use **Select → Connect** to connect after importing.
 2. **Arrange the view.** Switch from **All devices** to a group, drag grid dividers to resize all previews, or drag a device onto another to swap positions. **Compact** hides device names and management controls; fullscreen provides more viewing space. Changing pages keeps connections open.
-3. **Enlarge and control.** Click a preview to open a read-only enlarged view. Switch devices with the thumbnails above it, and drag the divider to resize the two areas. Click **Control** to send keyboard and mouse input. When controlling one device, switching to another app pauses input. Return to DeskHub to resume. Click **Release**, press **Ctrl / ⌘ + Shift + Esc**, or switch devices to end control.
+3. **Enlarge and control.** Click a preview to open a read-only enlarged view. Switch devices with the thumbnails above it, and drag the divider to resize the two areas. Click **Control** to send keyboard and mouse input. When controlling one device, switching to another app pauses input. Return to DeskHub to resume. Click **Release**, use the release shortcut (**Ctrl / ⌘ + Shift + Esc** by default), or switch devices to end control.
 4. **Apply batch actions.** Click **Select**, choose devices or **Select all**, and connect, disconnect with **Close**, or use **More** to mute / unmute or send a file. **Select all** includes every page in the current group; switching groups clears the selection.
 
 The grid, thumbnails and enlarged read-only view show each computer’s pointer. When you take control, the pointer in the enlarged view follows your mouse. Release control to follow the remote mouse again.
@@ -140,7 +140,7 @@ The grid, thumbnails and enlarged read-only view show each computer’s pointer.
 
 DeskHub connections are muted by default. Enable sound with **Select → More → Unmute**. The bottom **Network** button shows direct / relay mode, encryption, receive/send rates, video latency, packet loss, resolution, and frame rate for all connected devices. For the full single-session toolbar, including display switching and privacy screens, click a connected device under **Recent Connections** in the main window to open its separate session window.
 
-**Closing DeskHub disconnects all remote devices and closes session windows sharing those connections; minimizing it keeps connections open.** The disconnect scope includes all groups and pages, regardless of selection. See the [DeskHub guide](deskhub.md) (Chinese) for further controls, preview behavior, and compatibility details.
+**When you close DeskHub, separate remote control windows stay connected, even when minimized.** Devices viewed only in DeskHub disconnect across all groups and pages, regardless of selection. Minimize DeskHub to keep all connections open. See the [DeskHub guide](deskhub.md) (Chinese) for further controls, preview behavior, and compatibility details.
 
 <a id="session"></a>
 
@@ -150,28 +150,45 @@ Each connection opens its own control window. The first connection uses the defa
 
 | Control | Action |
 | --- | --- |
-| Display tabs in the title bar | Select a tab to switch monitors. Use its detach button to move that monitor to a separate window. At least one monitor stays in the main window. Close a detached window to return its tab. Click, drag, scroll or type in the detached window to control that monitor. View-only mode applies to all windows in the session. |
-| View only | Select **View only** in the Remote desktop panel before connecting, or click the left half of the split button at the bottom of a recent device card. Hover over the play icon to see **View only**. The arrow on the right connects to the device. The session starts with keyboard and mouse input disabled. Click the monitor with an eye in the session toolbar to switch modes. You can still listen to audio, switch monitors and adjust video quality. |
+| Display tabs in the title bar | Select a tab to switch monitors. With multiple tabs in the main window, press `Ctrl+Tab` for the next tab or `Ctrl+Shift+Tab` for the previous one. Both wrap around and work in view-only mode. With a single tab, normal key forwarding applies. Use its detach button to move that monitor to a separate window. At least one monitor stays in the main window. Close a detached window to return its tab. Click, drag, scroll or type in the detached window to control that monitor. View-only mode applies to all windows in the session. |
+| View only | Select **View only** in the Remote desktop panel before connecting, or click the play icon at the bottom center of a recent device card. The folder on the left opens file transfers. The arrow on the right connects to the device. The session starts with keyboard and mouse input disabled. Click the monitor with an eye in the session toolbar to switch modes. You can still listen to audio, switch monitors and adjust video quality. |
 | Windows shortcuts | Click the Windows icon to open the menu. Select `Ctrl+Alt+Del` to open the remote security screen (requires CrossDesk Service on the host), `Win+L` to lock the host, or `Win` to toggle its Start menu. Pressing `Ctrl+Alt+Del` on a Windows controller's physical keyboard opens its local security screen. |
 | Speaker | Play / mute remote audio |
 | Microphone | Send the controller's default microphone to a host application. See [Microphone forwarding](#microphone-forwarding). |
 | Folder | Open the dual-pane file browser and transfer files or folders between local and remote directories |
-| Game mode | Click the gamepad to enable game mode. Click it again to cancel. When you move the pointer into the remote view, the toolbar collapses and you can turn continuously. To exit, press **Control+Option+Return** (macOS) or **Ctrl+Alt+Enter** (Windows and Linux) on your local keyboard. Switching windows also exits game mode. Available when the host supports relative mouse input. |
-| Video settings | Adjust video quality, capture frame rate, supported remote display resolution, and video preference |
+| Cursor mode | Click the pointer icon on the control bar to choose **Local cursor**, **Remote cursor**, or **Hide cursor**. Press `Ctrl+Alt+C` (`Control+Option+C` on macOS) to cycle through them. If a game draws its own cursor, choose **Hide cursor** and leave game mode off. Your local pointer returns over the toolbar, the black bars, and outside the window. |
+| Game mode | Click the gamepad to enable game mode. Click it again to cancel. When you move the pointer into the remote view, the toolbar collapses and you can turn continuously. The default exit shortcut is **Control+Option+Return** (macOS) or **Ctrl+Alt+Enter** (Windows and Linux) on your local keyboard. Switching windows also exits game mode. Available when the host supports relative mouse input. |
+| Video settings | Adjust video quality, capture frame rate, remote display resolution, DPI scaling, and video preference |
 | Network statistics | Inspect traffic, packet loss, frame rate, resolution, direct / relay mode, encryption status, the remote encoder, and the local decoder |
 | Privacy screen | Enable or disable the host's privacy screen; hover to see its status and available actions |
-| Fullscreen | Toggle the current session window with `Globe+F` on macOS or `Ctrl+Alt+F` on Windows, including in view-only mode. During Windows remote control, Ctrl and Alt are forwarded normally and F is handled locally. |
+| Fullscreen | By default, toggle the current session window with `Globe+F` on macOS or `Ctrl+Alt+F` on Windows and Linux, including in view-only mode. With the default Windows shortcut, Ctrl and Alt are forwarded normally and F is handled locally. |
 | Disconnect | Click **×** on the control bar to check or clear **Lock remote device**. Closing a regular session window uses that device’s saved choice without asking again. When locking is selected and available, CrossDesk disconnects as soon as the host reports that it is already locked or accepts the lock request. If the request fails or times out, the session stays connected so you can lock the device manually before disconnecting. |
 
-The desktop controller remembers **Privacy screen**, **Speaker**, **Fullscreen**, and **Lock remote device** choices for each device. Reconnecting restores audio and fullscreen in the main session window. The controller saves your privacy screen choice after the host confirms it. If you left it on, the controller requests it again once video arrives and the host reports support. View-only sessions and DeskHub previews skip this request. Turning privacy off in the toolbar still allows the host to enable it automatically on a new connection.
+On Windows hosts, the taskbar touch keyboard works in privacy mode. Physical keyboard and mouse input stays blocked. Other apps on the host can also send simulated keystrokes. If local unlocking is allowed, simulating the configured shortcut can also turn off the privacy screen.
+
+The desktop controller remembers **Cursor mode**, **Privacy screen**, **Speaker**, **Fullscreen**, and **Lock remote device** choices for each device. Reconnecting restores the cursor mode, audio, and fullscreen in the main session window. The controller saves your privacy screen choice after the host confirms it. If you left it on, the controller requests it again once video arrives and the host reports support. View-only sessions and DeskHub previews skip this request. Turning privacy off in the toolbar still allows the host to enable it automatically on a new connection.
+
+**Customize local shortcuts**
+
+Press **Ctrl+Alt+H** (**Control+Option+H** on macOS) in the main remote desktop window to minimize it and stay connected. Press the same keys in another app to return to that session. This also works in view-only mode. Restoring the window manually from the taskbar or Dock releases the global shortcut. Detached displays and DeskHub do not use this shortcut.
+
+If another app already uses the combination, choose a different one in Settings. Wayland desktops need global shortcut support and may ask you to confirm the keys for restoring the window.
+
+Open **☰ → Settings → Shortcuts** on the desktop. To change the cursor shortcut, click the key combination next to **Remote Desktop → Cycle cursor mode**. Use the switch beside each action to turn its shortcut off or back on. Turning it off keeps the binding and lets you reuse the keys for another action. If the keys are already in use, change one of the bindings before turning the shortcut back on. Click **Save** to apply changes.
+
+Click a binding and press the new keys to change it. While recording, press `Esc` alone to cancel the edit or Backspace (`⌫` on Mac) to clear the binding. **Reset** restores all default bindings and switch states. **Cancel** discards unsaved changes.
+
+Use `F1–F12` alone or combine modifiers with a function key, letter, digit, Space, Enter, `Tab`, or `Esc`. Shortcuts use local keys and apply across sessions. Avoid shortcuts reserved by the operating system or needed by remote applications.
+
+On the host computer, open **Settings → Shortcuts → Host → Disable privacy screen** to record and save a new shortcut. The default is `Ctrl+Alt+Shift+F12` on Windows and Linux X11, or `Control+Option+Shift+Esc` on macOS. The shortcut works only when **Allow privacy screen unlock while controlled** is on and the shortcut is assigned and enabled.
 
 **Physical keyboards and local shortcuts.** Click the remote picture and keep the session window in front. While capture is active, Windows, macOS with Accessibility permission, and HarmonyOS PCs with keyboard interception permission can intercept and forward standard F1–F12 keys, navigation keys, and shortcuts delivered to the app. If the top row on a Mac controls brightness or volume, hold Fn or Globe to send a standard function key. CrossDesk does not grab the keyboard on X11. On Wayland it receives only keys delivered to the window. Super and Alt+Tab may still act on the local Linux desktop.
 
 On macOS, fullscreen moves the session into its own Space. Swipe left or right with three fingers on the trackpad to switch between that Space and the desktop.
 
-**Settings → General → Interface → Immersive fullscreen** is on by default. The local menu bar and Dock stay hidden and the session toolbar starts at the bottom. To switch monitors or open a separate display window, leave immersive fullscreen and use the display tabs in the title bar. To use Split View alongside a local app, turn off immersive fullscreen and save. If the session is already fullscreen, exit fullscreen first, then choose Split View from the green window button. The menu bar and Dock return to their usual behavior the next time the session enters fullscreen.
+**Settings → General → Interface → Immersive fullscreen** is on by default. The local menu bar and Dock stay hidden. The session toolbar starts in the top-left corner. Drag the CrossDesk logo to move it. The toolbar keeps its docked position when you enter or exit fullscreen. You can switch monitors with the keyboard in fullscreen. To detach a display, leave immersive fullscreen and use the display tabs in the title bar. To use Split View alongside a local app, turn off immersive fullscreen and save. If the session is already fullscreen, exit fullscreen first, then choose Split View from the green window button. The menu bar and Dock return to their usual behavior the next time the session enters fullscreen.
 
-Turning on **View only** releases held keys and mouse buttons, stops microphone forwarding and pauses clipboard sync for this connection. Resume control to turn the microphone back on, start a file transfer or change the remote display resolution.
+Turning on **View only** releases held keys and mouse buttons, stops microphone forwarding and pauses clipboard sync for this connection. Resume control to turn the microphone back on, start a file transfer or change the remote display resolution or DPI scaling.
 
 When a controller connects, the host shows **Controlled** and the number of connected devices to the left of the **☰** menu in the upper-right corner of the main window. Select **Controlled** to open a dropdown listing the controllers. From there you can send a file or disconnect a session. Click outside the dropdown or press Esc to close it.
 
@@ -183,11 +200,13 @@ Windows, macOS, and Linux desktop clients support bidirectional file copy and pa
 
 Update both computers to copy files and folders together. Pasting preserves subfolders and empty folders. Select up to 128 items at once. The expanded list can contain up to 1,024 entries across 32 levels, with up to 60,000 bytes of metadata. File contents do not count toward that limit. Use the dual-pane file browser for larger selections or older peers. Exclude symbolic links and Windows reparse points, including junctions. When pasting on Windows, each relative path in the list must be shorter than 260 UTF-16 code units.
 
-Clipboard transfers copy files without deleting their sources. Cancel the whole batch from the receiving card. The card closes automatically after completion or cancellation; no sending progress window appears on the source. Keep both CrossDesk apps and the connection running until pasting finishes. Downloaded files are cached for repeated pastes and cleaned up when the clipboard is replaced, the session disconnects, or CrossDesk exits. A newer clipboard copy invalidates the old file list. Background sessions and DeskHub previews do not receive locally copied files.
+**Paste files into a remote app.** Update both desktop clients, copy one or more files locally, then press `Ctrl+V` on remote Windows or `⌘V` on remote macOS in a chat that accepts file attachments. CrossDesk downloads the files and pastes them into the original window. Switching windows, clicking elsewhere or typing while the files download cancels the automatic paste. Press the shortcut again in the intended window to reuse the downloaded files. Paste folders into File Explorer or Finder. Context menus in apps and pasting remote files into local apps still depend on the clipboard formats the app accepts.
+
+Clipboard transfers copy files without deleting their sources. Cancel the whole batch from the receiving card. The card closes automatically after completion or cancellation. The sender sees no progress window. Keep both CrossDesk apps and the connection running until pasting finishes. A newer clipboard copy invalidates the old file list. CrossDesk normally clears the download cache when the clipboard changes, the session disconnects or the app exits. Some apps read attachments only when you send them, so CrossDesk keeps the last 16 batches pasted into apps for 10 minutes after each paste, even after a clipboard change or disconnect. Quitting CrossDesk clears the cache. Background sessions and DeskHub previews do not receive locally copied files.
 
 Linux receivers support both FUSE 2 and FUSE 3, using the installed runtime and mount helper for on-demand file reads. CrossDesk first tries FUSE 3 (`libfuse3.so.3` or `libfuse3.so.4`), then FUSE 2 (`libfuse.so.2`) if unavailable. The current user still needs access to `/dev/fuse` and permission to mount FUSE filesystems.
 
-The Debian package declares the alternative dependency `fuse3 (>= 3.2) | fuse (>= 2.9)`. APT installation and in-app upgrades accept either installed version without forcing a replacement; if neither is installed, the package manager installs FUSE 3 and its runtime. In-app upgrades retain the protection against automatic package removal. Unlike APT, `dpkg -i` does not download missing dependencies; use `sudo apt install ./package.deb` instead.
+The Debian package recommends `fuse3 (>= 3.2) | fuse (>= 2.9)`. Running `sudo apt install ./package.deb` installs available recommendations by default. If you use `dpkg -i` or disable recommendations, make sure the receiver has either version installed before pasting files. In-app upgrades still prevent automatic package removal.
 
 If a manually deployed environment lacks FUSE, or container/system permissions prevent mounting, the receiver suggests checking the FUSE installation and mount permissions. The file transfer window, remote control, text clipboard, and copying files to other devices remain available.
 
@@ -214,12 +233,16 @@ Mixing software can route microphone audio to a playback device. Anyone listenin
 Use your microphone in a call, recording, or browser app on the remote computer. The host needs a Windows, macOS, or Linux desktop version of CrossDesk that supports microphone forwarding. You can also share from an Android, iOS, or HarmonyOS phone or tablet.
 
 1. **On the controller**, connect and click the microphone icon in the session toolbar. On mobile, open the floating session menu and tap **Share microphone**. Allow CrossDesk to use the microphone if prompted. CrossDesk uses the controller’s default audio input.
-2. **On the host**, open the app you want to use. Connecting to a Windows host leaves its default microphone unchanged. CrossDesk selects `CABLE Output` as the default recording and communications microphone only when it starts receiving shared microphone audio. Apps can use the system default or the device listed below. Speak into the controller’s microphone and check that the host app’s input meter moves.
+2. **On the host**, select the system default input in your meeting or recording app. By default, Windows, macOS and Linux hosts switch the system input when CrossDesk first writes shared microphone audio to the virtual device. Connecting alone leaves the input unchanged. Windows switches both the recording and communications defaults. Speak into the controller’s microphone and check the host app’s input meter.
 3. **When you reconnect**, the controller remembers your microphone setting for that computer. Sharing is off on the first connection. Once you successfully share audio, the controller will try to resume sharing on the next connection to that computer. The microphone icon lights up when sharing starts. To keep sharing off next time, turn it off before disconnecting.
 
 Disconnecting, switching to view-only mode or moving the mobile app to the background stops sharing without changing your saved choice. To resume sharing in the same session, turn it back on manually. One controller at a time can share a microphone with a host. The speaker button separately controls the audio you hear from the host.
 
-When sharing stops or the controller sharing its microphone disconnects, CrossDesk restores the Windows host’s previous default microphones, even if other controllers remain connected. If you chose a different default microphone while sharing, CrossDesk keeps your selection.
+When sharing stops, the sharing controller disconnects or CrossDesk quits normally on the host, CrossDesk restores the previous input if it is still available and the device CrossDesk selected is still the default. This works even if other controllers remain connected. CrossDesk keeps any input you select manually while sharing.
+
+**Want to use the remote microphone in just one app?** On the host, open **Settings → General → Privacy**, turn off **Use the remote microphone as default input** and save. Select the device below in that app. Forwarding continues and the controller’s saved sharing preference stays the same.
+
+If an app does not follow the system default, reopen its audio settings or select the virtual device manually. When the host is also sharing its own microphone, CrossDesk pauses automatic switching to avoid forwarding the incoming sound again.
 
 | Host | Microphone to select in the host app | First-time setup |
 | --- | --- | --- |
@@ -231,7 +254,7 @@ When sharing stops or the controller sharing its microphone disconnects, CrossDe
 
 #### Check the virtual microphone on a Mac host
 
-Open macOS **System Settings → Sound → Input**. If `CrossDesk Microphone` is listed, select it in the meeting or recording app. **When connecting to the same Mac for a test**, keep the physical microphone as the system default input and select `CrossDesk Microphone` only in the recording app.
+Open macOS **System Settings → Sound → Input** and look for `CrossDesk Microphone`. **When connecting to the same Mac for a test**, keep the physical microphone as the system default input and select `CrossDesk Microphone` only in the recording app.
 
 - **The microphone is not installed.** At startup, CrossDesk opens the System permissions dialog. Click **Install** next to **Built-in virtual microphone** and authorize the installer. You can choose **Later** and return to **Settings → General → Privacy → Manage system permissions** in CrossDesk.
 - **CrossDesk shows “Installed,” but Sound → Input does not list the device.** Try restarting the audio service on the host Mac. This briefly interrupts all audio on that Mac, so finish any calls or recordings before running this command in Terminal.
@@ -244,11 +267,17 @@ Open macOS **System Settings → Sound → Input**. If `CrossDesk Microphone` is
 
 #### Select the microphone on a Linux host
 
-The host needs a running PulseAudio or PipeWire-Pulse session. Start sharing on the controller, then select `CrossDesk-Microphone` in the host app’s input device list. If the app was already open, refresh its device list or reopen its audio settings.
+The host needs a running PulseAudio or PipeWire-Pulse session. Once sharing starts, use the system default input or select `CrossDesk-Microphone` directly in the host app.
 
 When sharing stops or the controller disconnects, CrossDesk removes the devices it created. If you created the virtual microphone manually using the earlier guide, CrossDesk reuses it and leaves it available.
 
 ### Browse directories and transfer files
+
+**Transfer files without opening a remote desktop.** Click the folder on an outgoing card in **Recent connections**, or hover over a device in DeskHub and click its folder. After authentication, the two-pane file window opens directly. Both device ID and direct IP connections support this mode. A standalone file session carries no video, audio, keyboard or mouse input. Both computers need a compatible version. If the other computer needs an update, CrossDesk shows a message and stops the connection.
+
+When you close a standalone file transfer window on either computer, choose **Disconnect** to end the connection immediately and cancel all active and queued transfers. Choose **Cancel** or press Esc to keep transferring. Select **Don’t ask again** and confirm to disconnect automatically the next time you close a standalone file window on this computer. To restore the prompt, turn on **Settings → General → Confirm before closing standalone file transfers**.
+
+If a session is already open, the file window uses it and preserves its video and audio settings. Exit **View only** first. Closing the file window leaves the desktop session and its transfers running.
 
 Place a local folder window beside the main CrossDesk session window. Select one or more files or folders on either side and drag one of the selected items to the other side. Drop **on a folder icon** to copy into that folder, or **on empty space in an open folder** to copy into the current directory. The originals stay in place. Name conflicts create separate copies. To copy from the remote computer, start the drag inside the remote picture and release outside the session window. Press Esc to cancel.
 
@@ -256,7 +285,17 @@ Update both computers for bidirectional dragging. If CrossDesk is running as adm
 
 Open the folder button in the session toolbar to view local and remote file lists side by side. Enter a path, go to the parent directory, filter by name, select files or folders, then click **Send to remote** / **Send to local**, or drag between panes. The destination directory must exist; conflicting names are saved under an alternate name. Remote directory browsing requires a compatible host.
 
-The task list shows transfer status and progress, with controls to cancel unfinished tasks and clear completed records. Paths, filenames, and completion states in the image are illustrative.
+**To send files from the host**, open the list of connected controllers in the main window, select a controller and click **Send file**. If the right pane says **Waiting for the controller to open File transfers**, you can select files on the left while you wait. Ask the controller to expand the session toolbar and click the **File transfers** folder button. The controller does not need to choose a receiving folder. Its folders load automatically. With an older controller, click **Refresh controller folders**. Check the destination and click **Send to controller**.
+
+Opening File transfers on the controller lets the host browse the controller’s folders for the rest of that session. When sharing a desktop connection, this access continues after the file window closes. Disconnecting ends that access.
+
+Files in the same direction transfer one at a time. The **Transfers** heading counts individual files even when the list is collapsed. For example, when the first of five files starts uploading, the heading shows **5 files · 1 active · 4 queued**. Click **Expand** beside a batch to see file names, check which files are queued or cancel an individual file.
+
+Each batch shows its overall progress, current speed and estimated time remaining. On a shared desktop connection, the notification in the lower right shows the queued file count, speed and time estimate after you close the file window.
+
+Current speed updates about once a second. CrossDesk estimates time remaining from the bytes transferred, elapsed time and bytes left. It adjusts to sustained changes in speed and keeps the last estimate during brief pauses. The estimate reads `--:--` at startup or after about three seconds without progress, until enough new data arrives.
+
+Click **Clear completed** to remove completed records. Paths, filenames, and completion states in the image are illustrative.
 
 <p align="center">
   <img src="images/desktop-files-en.png" width="960" alt="File transfer window with local and remote file lists, transfer direction, and task status; all data is illustrative" />
@@ -265,6 +304,14 @@ The task list shows transfer status and progress, with controls to cancel unfini
 ### Adjust video during a session
 
 After connecting, open **Video settings** (the sliders icon) to change quality (low, medium, or high), target frame rate, and adaptation preference (frame-rate priority, quality priority, or balanced). Hosts with high frame rate support offer **30 / 60 / 120 / 144 FPS**. Older hosts with live video settings offer 30 / 60 FPS. The visible frame rate depends on how often the content changes, both displays’ refresh rates, encoding and decoding performance, and network conditions.
+
+When the Windows primary display supports window matching, CrossDesk remembers your fixed resolution or window matching preference for the original monitor. Temporary Windows display numbers do not change this preference. Headless sessions and separate extended displays keep their own settings.
+
+You can enable **Turn off physical displays** and **Match window** in either order. Both use the same virtual desktop for the primary display. Choosing a fixed resolution during privacy mode stops window matching and resizes the virtual display while the physical displays stay off. Privacy activation fails if CrossDesk cannot verify that physical displays will stay off when an app exits fullscreen.
+
+Turning off privacy keeps the virtual desktop active if the session is still following the window. If you selected a fixed resolution, the physical displays return. When the last controller disconnects, CrossDesk restores the original layout and resolution. A headless session keeps its existing virtual display.
+
+On Windows, a virtual display created by CrossDesk or isolated by **Turn off physical displays** follows the highest interactive frame rate requested by connected controllers. CrossDesk checks the refresh rate again when the resolution changes. If an exact match is unavailable, it selects the lowest supported rate at or above the target, or the highest available rate if all are lower. This adjustment leaves physical and cloned displays unchanged.
 
 The desktop controller remembers the quality, target frame rate, and adaptation preference confirmed by each host. For example, choosing 120 FPS requests that rate again after a reconnect or controller restart. A host that supports only 30 / 60 FPS receives a request for at most 60 FPS.
 
@@ -290,13 +337,63 @@ For example, choose **Familiar shortcuts** to copy on a Mac with Ctrl+C. Your op
 
 Choose **Save** to apply the changes immediately. CrossDesk remembers them for each remote operating system. For matching layouts, the original keys are used by default and you can adjust the three modifiers directly. If an existing override is marked **This device only**, choose **Restore defaults** and save to use the platform settings again.
 
-For Windows, macOS, and Linux X11 hosts, **Video settings → Resolution** also lists supported desktop resolutions for the selected monitor. Changes take effect without reconnecting; when the last controller disconnects, the display mode from before the first change is restored. Linux requires X11 capture and a RandR-capable display server. Wayland, XWayland, and custom scaling or panning configurations are not supported. Choices come from the monitor or virtual display server; no additional modes are created for virtual screens that expose only one mode.
+For Windows, macOS, and Linux X11 hosts, **Video settings → Resolution** also lists supported desktop resolutions for the selected monitor. Changes take effect without reconnecting; when the last controller disconnects, the display mode from before the first change is restored. Linux hosts require X11 capture and a RandR-capable display server. Resolution changes are unavailable on Wayland, XWayland, and displays with custom scaling or panning. Fixed choices come from the monitor or virtual display server.
+
+Open **Video settings** from the desktop toolbar or the floating menu on Android, iOS, or HarmonyOS. Drag the **DPI** slider to the right to enlarge text and controls on the remote desktop. Release to apply the change. The slider appears when the selected display offers multiple scaling levels. On mobile, changing DPI keeps **Match this screen** enabled if you selected it.
+
+Desktop and mobile controllers remember each confirmed DPI setting by remote device and monitor. They keep separate settings for a temporary virtual display and its physical monitor. When you reconnect or switch to that display, CrossDesk reapplies the saved level if it is still supported. Automatic changes pause in view-only mode, while the remote desktop is locked, or while another controller is connected. CrossDesk tries to restore the original scale when the last controller disconnects.
+
+- **Windows** uses the selected monitor’s scaling levels and keeps the resolution unchanged.
+- **macOS** uses display modes with the same aspect ratio. A higher DPI reduces the logical desktop size and changes the resolution shown in the menu. If you later select a fixed resolution, that display mode takes precedence.
+- **Linux** supports single-monitor desktops. CrossDesk uses GNOME scaling levels when available on X11 and Wayland. Wayland requires a GNOME logical layout that matches the shared screen. The DPI slider can appear on its own when resolution controls are unavailable. Xfce on X11 uses its settings service to adjust font DPI. Other compatible X11 environments use Xft font DPI. You may need to reopen some apps to see the change.
 
 <p align="center">
   <img src="images/desktop-stream-video-settings-en.png" width="800" alt="Current session video menu with resolution, quality, capture frame rate, and video preference; the background is a public page used for demonstration" />
 </p>
 
-Desktop and native mobile controllers remember confirmed resolutions per remote device and display. On reconnection, a saved mode is requested again if still supported. The host still restores the original mode when the last controller disconnects.
+On desktop, open **Video settings** to find the **Match window** switch just below the **Resolution** selector. It is on by default unless you have saved a fixed resolution for that display. The selector shows the actual remote resolution and lists only supported fixed sizes.
+
+On Android, iOS, and HarmonyOS, open **Video settings** from the floating menu and turn on **Match this screen** just below the **Remote display resolution** selector. This switch is off by default. After rotation or a split-screen resize, CrossDesk waits for the video area to settle before matching it. When controlling a Mac in landscape, CrossDesk scales shorter virtual desktops to 720 points high where supported, preserving the aspect ratio and leaving room for app windows, the menu bar, and the Dock. Pinch zoom affects only the local view. Matching pauses in view-only mode, in picture-in-picture, in the background, and while another controller is connected.
+
+On desktop and mobile, turning off the switch keeps the current resolution if it is listed. Otherwise, CrossDesk tries the last physical display resolution, then the closest available size. You can also select a fixed resolution directly. The switch turns off once the host confirms the change.
+
+During automatic or manual resolution changes, **Adjusting screen size** appears at the top of the remote view. If video settings are open, it appears below the resolution selector. The notice disappears when the new picture arrives.
+
+**The computer’s physical display may temporarily turn off.** If the available modes cannot match the video area, a supported host can move the desktop to a temporary virtual display. If creation fails, CrossDesk chooses an available mode, which may leave black bars. The menu shows the actual resolution. The app remembers your choice per device and display and matches the current screen on reconnection.
+
+In fullscreen on a Mac, **Match window** uses the space available below the camera housing. If the aspect ratios differ, including when you use a fixed resolution, a dimmed, blurred extension of the picture fills the margins on either side or above and below. The entire remote desktop stays visible, and pointer mapping stays the same.
+
+**On a Linux X11 host**, CrossDesk matches the selected display to the logical size of the video area once the controller window settles. Windows, macOS, and Linux controllers support this feature. Matching requires one controller and no detached display windows. With privacy mode off, physical monitors use the nearest available mode, so black bars may remain. CrossDesk keeps the current resolution if resizing would overlap a neighboring display.
+
+On a single-monitor Xorg desktop with an available [EVDI virtual display](LINUX_EVDI.md), CrossDesk can keep your applications in the current session and temporarily switch to a custom size. **The local panel turns off while the virtual output is active.** CrossDesk reuses the virtual display when resizing, including during privacy mode. To restore the physical monitor, turn off privacy mode and select a fixed resolution, or disconnect the last controller. Set `CROSSDESK_EVDI=0` before launching the host to disable this feature.
+
+A [private Xvfb desktop created by CrossDesk](HEADLESS_EN.md#create-a-separate-virtual-desktop) can use temporary custom sizes. If the window exceeds the startup dimensions, CrossDesk scales the target down proportionally. Selecting a fixed mode or disconnecting the last controller removes the temporary mode. Linux controllers can use either X11 or Wayland.
+
+When you control a Mac’s primary display from macOS, Windows, or Linux and both devices support window matching, CrossDesk matches the remote desktop to the video area in logical points. After you resize, maximize, switch to fullscreen, or move the window between monitors, CrossDesk waits for the video area to settle before updating the resolution. A 1440 × 900 point viewport can use a 2880 × 1800 capture surface on a Retina display. Video quality, codec limits, and bandwidth still affect the stream.
+
+With **Match this screen** or **Match window**, the remote Mac records the layout of ordinary windows on the current desktop. After each resolution change, CrossDesk adjusts window positions and sizes in proportion to the available width and height, excluding the menu bar and Dock. It tries to restore the layout when the last controller disconnects. Adjusting other apps’ windows requires Accessibility permission. Fixed-size windows, including the CrossDesk main window, only change position. CrossDesk skips fullscreen and minimized windows and respects each app’s minimum size.
+
+**The remote Mac’s physical displays may temporarily turn off.** CrossDesk first tries an existing mode. On macOS 14 or later, if the aspect ratio does not fit, it can move the desktop to a temporary virtual display. Local input remains available. Headless Macs can use an existing virtual mode or a temporary display for custom sizes. Window matching requires a single controller with no detached physical displays. On macOS 13 or if virtual display creation fails, CrossDesk matches the closest available mode. Black bars may remain.
+
+When the Mac rebuilds a virtual display for screen or window matching, it tries to include the previous resolution and up to three earlier resolutions on the same display. Switching back to a supported mode avoids another rebuild. A new size or a mode that macOS cannot reuse may still cause a brief pause. The Mac clears this history when virtual display matching ends or you disconnect.
+
+On a Mac host, select a fixed resolution or disconnect to exit window matching. When privacy shares the virtual display, CrossDesk resizes it while keeping the physical displays off. To restore the physical displays, turn off privacy before leaving window matching or disconnect the last controller.
+
+When controlling a Windows primary display that supports window matching from Windows, macOS, or Linux, CrossDesk matches the pixel dimensions of the session’s video area. After you resize, maximize, or enter fullscreen, CrossDesk waits for the video area to settle. Desktop panels, the Dock, and the title bar are excluded.
+
+When creating the virtual display, CrossDesk tries to include the regular, maximized, and fullscreen window sizes. On a Mac controller, this lets you return to the original window size even when the session opens in fullscreen. Dragging the window to a new size may briefly pause the video while CrossDesk recreates a virtual display.
+
+During privacy mode on Windows, CrossDesk first tries to resize the active virtual display. For a new size, it keeps one virtual display active while it prepares the other. If the driver or service cannot provide a second display, you can still switch between existing resolutions. If the new size is unavailable, the desktop stays on a working virtual display and black bars may appear.
+
+If the connection does not support window matching, CrossDesk uses the resolution and scaling of your primary display to fit about as much content on the remote desktop. CrossDesk updates the match when you switch the primary display or change its resolution or scaling. Moving the session window to another screen leaves the remote resolution unchanged.
+
+CrossDesk uses the scaled desktop size on macOS. If the Mac controller’s primary display has a camera notch, CrossDesk matches the fullscreen safe area, which can be shorter than the panel’s pixel height. On Windows, CrossDesk accounts for each monitor’s display scaling. For example, a local desktop of 1536 × 960 matches a remote Windows resolution of 1920 × 1200 at 125% scaling if that mode is available. Automatic resolution matching leaves system scaling unchanged and assumes 100% scaling when an older Windows host provides no scale information.
+
+**The Windows host’s physical displays may go dark temporarily.** If the primary display cannot match the pixel dimensions of the video area, CrossDesk tries to create a virtual display at that resolution. The host’s windows move to the virtual display. With privacy off, local input stays available and selecting a fixed resolution returns to the physical display.
+
+Both peers must support this feature. CrossDesk switches automatically only when one controller is using the host’s primary display with no other physical displays open in separate windows. A second controller joining restores the physical displays unless privacy is using the matched virtual display. After switching to the virtual display or restoring the physical displays, CrossDesk tries to bring fully offscreen application windows back into the visible work area. With privacy off, if the driver cannot provide the requested size or capture fails, CrossDesk returns to the physical display and chooses an available mode based on the difference in dimensions and the area of black bars. Some black bars may remain. The menu shows the active remote resolution.
+
+Desktop and native mobile controllers remember each fixed resolution you select and successfully apply per remote device and display. On reconnection, CrossDesk requests that mode again if the display still supports it. To clear the fixed resolution for that display, turn on **Match window** on desktop or **Match this screen** on mobile.
 
 #### Desktop streaming bitrates
 
@@ -327,7 +424,7 @@ The 60 FPS recommendations for 720p through 4K use YouTube's H.264 ingest guidan
 
 On desktop, open **Settings → General → Theme** to choose **Follow system** (default), **Light**, or **Dark**. Saving applies the theme to open CrossDesk windows and keeps the preference for the next launch.
 
-Open **☰ → Settings** in the top-right corner, choose **General / DeskHub**, and click **Save** to apply changes. Switching tabs preserves pending changes; **Cancel** discards them. General settings are grouped into interface, video, networking, and further sections available by scrolling. Configure codecs and connections before connecting; some settings are disabled during an active session. Adjust ordinary session quality, frame rate, and video preference from its toolbar.
+Open **☰ → Settings** in the top-right corner, choose **General / Shortcuts / DeskHub**, and click **Save** to apply changes. Switching tabs preserves pending changes; **Cancel** discards them. General settings are grouped into interface, video, networking, and further sections available by scrolling. Configure codecs and connections before connecting; some settings are disabled during an active session. Adjust ordinary session quality, frame rate, and video preference from its toolbar.
 
 <p align="center">
   <img src="images/desktop-settings-en.png" width="720" alt="Updated General settings with General and DeskHub tabs, language, video codec, and networking options" />
@@ -335,7 +432,7 @@ Open **☰ → Settings** in the top-right corner, choose **General / DeskHub**,
 
 | Setting | Purpose |
 | --- | --- |
-| Language | Follow the system by default, or select Simplified / Traditional Chinese, English, Russian, Japanese, Korean, German, French, Spanish, Brazilian Portuguese, Turkish, Hebrew, or Vietnamese. See [localization](../localization/README.md) (Chinese) |
+| Language | Follow the system by default, or select Simplified / Traditional Chinese, English, Russian, Japanese, Korean, German, French, Spanish, Brazilian Portuguese, Turkish, Hebrew, Vietnamese, or Arabic. See [localization](../localization/README.md) (Chinese) |
 | Video Encode Format | Choose H.264, H.265, or AV1. The default, H.265, falls back to H.264 when either peer lacks support. Select H.264 to use it exclusively. Upgrading maps the combined H.264/H.265 setting to H.265 and preserves AV1. Windows and CUDA-enabled Linux x86-64 builds support hardware AV1 encoding and decoding on compatible GPUs. Macs encode AV1 with SVT-AV1 and can decode it in hardware on supported models. Desktop software fallbacks are SVT-AV1 for encoding and dav1d for decoding. |
 | Low-load encoding | On by default. New desktop connections prefer the encoder’s low-load settings when available. |
 | Pause video when minimized | On by default. Minimizing a regular control window reduces local video decoding work. Remote audio stays on when the window loses focus or is minimized. Use the speaker button in the session toolbar to mute it. |
@@ -346,13 +443,13 @@ Open **☰ → Settings** in the top-right corner, choose **General / DeskHub**,
 | Sound on controller only | Off by default. Enable and save on the host. Muting starts with the first listener and ends when the last listener stops or disconnects. Windows mutes active playback devices, including devices connected while listening, and leaves standard VB-CABLE available. CrossDesk keeps outputs muted when the default changes and mutes them again if you unmute them in Windows. To play sound on the host as well, turn this option off and save. Linux mutes the default output. Apps routed to other Linux outputs can still play locally. macOS requires version 14.2 or later and permission to record system audio. |
 | Capture all audio outputs | Available on supported Windows hosts. Off by default, so only the default playback device is shared. Enable to include other outputs, including virtual audio devices. This setting does not change which devices are muted locally. |
 | Privacy screen on connect | Off by default. Enable it to turn on the privacy screen when a controller connects. The controller can also toggle it from the session toolbar. |
-| Privacy screen mode | Windows x64 and macOS default to **Privacy notice** and also offer **Black screen**. On macOS 13, **Turn off physical displays** is disabled. If a saved configuration requests it, CrossDesk uses **Black screen** and leaves the physical displays on. On a Windows x86 host, only **Turn off physical displays** is selectable. The other two modes appear dimmed. Select **Turn off physical displays** and save to use it the next time privacy starts. Windows uses the CrossDesk virtual display driver and macOS 14 or later uses a virtual display. Ending privacy or disconnecting without locking restores the original display layout. On Windows, **Turn off physical displays** also works when a signed-in user locks the computer. With automatic privacy enabled, reconnecting to the lock screen isolates physical displays before waking the virtual display. When the last controller locks and disconnects on a Modern Standby system, CrossDesk keeps physical displays isolated until local input, session unlock, or a controller reconnects. On traditional sleep systems, CrossDesk waits for Windows to confirm the lock and display sleep before restoring the original layout. If locking fails, the wait times out, or the sleep request is canceled, the layout is restored and the displays may light up. Linux X11 always uses **Black screen** and has no mode selector. Wayland sessions currently do not support privacy screens. |
+| Privacy screen mode | Windows x64 and macOS default to **Privacy notice** and also offer **Black screen**. On macOS 13, **Turn off physical displays** is disabled. If a saved configuration requests it, CrossDesk uses **Black screen** and leaves the physical displays on. In the x86 build, only **Turn off physical displays** is selectable. This mode requires VDD on x64 or ARM64 Windows. The other two modes appear dimmed. Select **Turn off physical displays** and save to use it the next time privacy starts. Windows uses the CrossDesk virtual display driver and macOS 14 or later uses a virtual display. Ending privacy or disconnecting without locking restores the original display layout. On Windows, **Turn off physical displays** also works when a signed-in user locks the computer. With automatic privacy enabled, reconnecting to the lock screen isolates physical displays before waking the virtual display. When the last controller locks and disconnects on a Modern Standby system, CrossDesk keeps physical displays isolated until local input, session unlock, or a controller reconnects. On traditional sleep systems, CrossDesk waits for Windows to confirm the lock and display sleep before restoring the original layout. If locking fails, the wait times out, or the sleep request is canceled, the layout is restored and the displays may light up. Linux X11 defaults to **Black screen**. On a single-monitor Xorg desktop with an [EVDI virtual display](LINUX_EVDI.md), you can also select **Turn off physical displays**. Window matching is optional. If it shares the virtual display, select a fixed resolution after ending privacy or disconnect the last controller to restore the physical monitor. Wayland sessions currently do not support privacy screens. |
 | Allow privacy screen unlock while controlled | Lets someone at the computer exit the privacy screen with the local keyboard shortcut. Applies to every privacy screen mode. |
 | Lock screen on disconnect | Off by default. When enabled, CrossDesk requests a desktop lock after the last controller disconnects, on desktops that support locking. When disabled, desktop, Android, iOS, and HarmonyOS controllers can choose **Lock and disconnect**. In view-only mode, when the host lacks lock support, or while other controllers are connected, closing the desktop session window disconnects without requesting a lock and keeps the saved choice. |
 | Network proxy | In Network settings, select **Use fixed system proxy** or **Manual setup**. For manual setup, enter an HTTP or SOCKS5 endpoint and any required credentials separately. **Test proxy** checks the current settings against the ID signaling service. **Save** applies them to incoming and outgoing ID sessions on this computer. Saving **No proxy** clears saved manual proxy settings. |
 | Signaling server | Choose Manage to add servers. Select one and save. |
 | Keep computer awake | Under **General → Startup & background**, choose **Disabled** (default), **Only when plugged in**, or **Always**. While enabled, CrossDesk requests that the system stay awake when idle even without a remote connection. The display can still turn off. Quitting CrossDesk releases the request. This setting cannot wake a computer that is already asleep. |
-| Auto Start | Linux DEB installations support the [X11 sign-in screen](#linux-x11-login). Reconnect with the same ID after sign-in. Installed Windows Release builds use the same ID and password before and after sign-in, with the GUI attaching to the background service after login. Unavailable in portable and Debug Windows builds. With Auto Start enabled, CrossDesk starts in the system tray at desktop login. Open the main window from the tray. |
+| Auto Start | Linux DEB installations can keep the [X11 sign-in screen](#linux-x11-login) connection open when the bound user signs in to an X11 desktop. Installed Windows Release builds use the same ID and password before and after sign-in, with the GUI attaching to the background service after login. Unavailable in portable and Debug Windows builds. With Auto Start enabled, CrossDesk starts in the system tray at desktop login. Open the main window from the tray. |
 | Enable Daemon | On Windows / macOS / Linux desktops, saving immediately enables or disables restart after an abnormal exit. Normal exit or logoff does not relaunch the app; headless console mode does not use the built-in daemon |
 | File Save Path | Choose where received files are saved |
 
@@ -455,13 +552,17 @@ Check that every controller you intend to use supports pairing before enabling t
 
 The native iOS, Android and HarmonyOS controllers offer these input modes in the floating session menu.
 
+Drag the floating button and release it to dock it on the nearer side. CrossDesk remembers the side, the relative height and your mute setting for the next connection.
+
 In **View only**, you can follow the pointer on the selected display when the remote computer reports its position. The pointer stays aligned with the desktop as you zoom or pan. Turn off **View only** to click on the remote computer.
 
 | To do this | Choose this mode |
 | --- | --- |
+| [Wake on LAN](#wake-on-lan) | Open **Recent connections → … → Power management → Wake on LAN** on the target card. Check the MAC and IPv4 or enter the authorized relay ID. |
 | Update a saved password | Open **…** on the device card in **Recent connections** and select **Edit connection password** or **Edit lock-screen password**. Enter the new password and tap **Save**. This leaves the remote computer’s passwords unchanged. Mobile controllers support automatic unlock for Windows only. For a domain name, first connect successfully with **Save password** selected to verify the device. |
 | Watch without sending input | Tap a recent device card to connect. To watch, choose **View only** from the card’s **More actions (…)** menu, or turn on **View only** in the Remote desktop panel before connecting. During a session, use **View only** in the floating menu to switch modes. Turning it on releases held keys and buttons and pauses remote keyboard, pointer, touch and game input. Pinch to zoom the local view and drag with two fingers to pan while zoomed in. |
 | Move the pointer or click a specific spot | **Relative mouse** moves the pointer like a trackpad. **Absolute mouse** clicks where you tap, including when the mouse bar is visible. |
+| Click the edges of the remote desktop with an external mouse on Android | In full screen, move the mouse over the remote desktop. CrossDesk captures it and shows the computer’s cursor so you can reach the close button and taskbar. Click the floating button to open the local menu. Press **Ctrl+Alt+Enter** or use the Back gesture to release the mouse. To capture it again, press the shortcut again or click the remote desktop and move the mouse. |
 | Click a small target precisely | Show the **Virtual mouse**. In relative mode, slide a finger across the video to aim the arrow, then press the virtual left button. |
 | Middle-click, drag, or scroll | Tap the virtual mouse wheel to middle-click. To drag with the middle button, hold the wheel still for about 350 ms, then slide your finger. Lift to release. Swipe up or down without pausing to scroll. |
 | Move the desktop under a fixed pointer | Turn on **Pin pointer** in the floating menu or **Pin the virtual mouse pointer** in **Session settings → Mouse control**. Tap **Virtual mouse** to show the panel. Hiding or showing it preserves the current pan and zoom. The desktop opens centered. Rotating into landscape at 1× or pinching back to 1× in landscape centers it again. The buttons sit toward the lower right with space beneath them, and the arrow sits just above the panel near its left edge. Drag the desktop with one finger to bring a target under the arrow, then use the buttons or wheel. All four corners are reachable at the original size and when zoomed in. |
@@ -483,6 +584,16 @@ On Android, iOS, iPadOS, and HarmonyOS phones and tablets, open **File transfers
 - Choose **Remote files** to browse the computer’s home folder or drives. Open a folder, select up to 256 files, and tap **Download**. Save each completed file from the transfer list. On Android, save before disconnecting. On iOS and iPadOS, you can also share files from `Documents/Received`.
 - View-only mode prevents browsing and starting transfers. If remote browsing is unavailable, open **Controlled** in the computer’s CrossDesk window, select your phone or tablet, and choose **Send file**.
 
+**Show the keyboard when you tap a text field**
+
+Under **Session settings → Keyboard**, turn on **Show keyboard when tapping a text field** for all sessions or for one computer. This option is off by default.
+
+Tap an editable field on the remote computer to open the system keyboard on your phone or tablet. Use the button above the keyboard to switch to the virtual keyboard. Your current keyboard stays open when you tap another field or a blank area. If you dismiss it, it stays closed until you tap a field again.
+
+Windows, macOS and Linux hosts first check the app’s accessibility information. If a custom editor cannot be identified, the host checks the existing video frames for a blinking vertical caret near your tap. This can take up to two seconds. The host sends only the detection result.
+
+The keyboard stays closed for recognized password fields and read-only areas, in view-only sessions or game mode, and when an external keyboard is attached. If the caret is steady or far from your tap, or the host is running an older version, open the keyboard from the floating menu.
+
 **Customize an external keyboard**
 
 On Android, iOS, iPadOS, and HarmonyOS, open **Key mapping** in the floating menu. Choose a layout or change individual modifiers, then tap **Save**. Mobile devices use the original keys by default. Changes apply only to external keyboards. The on-screen keyboard, shortcut bar and touch game controls keep their own settings.
@@ -491,16 +602,18 @@ On Android, iOS, iPadOS, and HarmonyOS, open **Key mapping** in the floating men
 
 On the computer, enable **Settings → General → Privacy → Clipboard sync**. Each transfer supports up to 128 KiB of UTF-8 text.
 
-On iOS, iPadOS or Android, open **Clipboard** in the floating menu and turn on **Auto-sync clipboard text both ways**. This option is off by default and applies only to the current session, starting with the next copy.
+On iOS, iPadOS, Android and HarmonyOS phones and tablets, **Auto-sync clipboard text both ways** is on by default. Sync starts with the first copy after you connect. Turn it off in **Settings → Clipboard** before connecting or in **Clipboard** in the floating menu during a session. CrossDesk remembers your choice.
 
-- To paste **on Windows**, copy text in another app on your phone or tablet. Return to CrossDesk, focus the destination in Windows and press `Ctrl+V` or right-click and choose **Paste**. Allow pasting if iOS or iPadOS asks.
+- To paste **on Windows**, copy text in another app on your phone or tablet. Return to CrossDesk, focus the destination in Windows and press `Ctrl+V` or right-click and choose **Paste**. Allow pasting on iOS or iPadOS, or clipboard read access on HarmonyOS, if prompted.
 - To paste **on your phone or tablet**, copy text in Windows while CrossDesk is in the foreground. Switch to a local app, touch and hold the text field and choose **Paste**.
 
-Sync replaces the clipboard on the other device. Turn it off before copying sensitive information such as passwords. CrossDesk pauses automatic access to the local clipboard in the background and in picture-in-picture. It checks for new local text when you return. Switching to **View only** or disconnecting turns sync off.
+Sync replaces the clipboard on the other device. Turn it off before copying sensitive information such as passwords. CrossDesk pauses automatic access to the local clipboard in the background and in picture-in-picture. It checks for new local text when you return. **View only** stops sync. When you resume control, your saved setting applies starting with the next copy.
 
-**Manual transfer** is also available on HarmonyOS phones and tablets. Open **Clipboard** in the floating menu, type text or tap **Paste from this device**, then tap **Send text**. Focus the destination and tap **Paste to remote**. Tap **Copy to this device** to put received text on your local clipboard.
+On HarmonyOS phones and tablets without clipboard read access, send local text manually. Incoming text can still replace your clipboard while sync is on.
 
-On iOS, Android and HarmonyOS phones and tablets, open **Settings → Session settings**, select a recent device, and turn on **Use device-specific settings** to start it with a copy of your global defaults. Changes to input and video settings then apply to that device. Turning the switch off clears its custom settings and restores the global defaults. In-session changes to video quality, frame rate and adaptation preference are saved after the host confirms them.
+For **manual transfer**, open **Clipboard** in the floating menu, type text or tap **Paste from this device**, then tap **Send text**. Focus the destination and tap **Paste to remote**. Tap **Copy to this device** to put received text on your local clipboard.
+
+On iOS, Android and HarmonyOS phones and tablets, open **Settings → Session settings**, select a recent device, and turn on **Use device-specific settings** to start it with a copy of your global defaults. Changes to mute, floating button position, clipboard sync, input and video settings then apply to that device. Turning off device-specific settings clears that device’s custom settings and restores the global defaults. In-session changes to video quality, frame rate and adaptation preference are saved after the host confirms them.
 
 **Settings → Enter Picture in Picture when switching apps** is on by default for all remote devices. Turn it off to hide the remote screen when you leave CrossDesk.
 
@@ -563,7 +676,7 @@ Both Linux DEB packages support this feature. On the host, enable **Settings →
 
 1. Check that CrossDesk has a device ID. Note the ID and connection password.
 2. After reboot or logout, connect with those credentials and sign in to Linux on the remote screen.
-3. Signing in or switching sessions ends the connection. Wait for CrossDesk to start on the desktop, then reconnect with the same ID.
+3. Sign in to the bound account's X11 desktop. The picture pauses briefly. Video, keyboard and mouse control resume on the same connection when CrossDesk starts on the desktop. Input during the transition is discarded.
 
 Upgrades automatically bind the one local user who has Auto Start enabled for the installed app. Accounts with Auto Start off remain unchanged. If several users have it enabled, turn it off and save, then turn it back on and authorize the desired account. Another user cannot replace a binding. To switch accounts, disable Auto Start in the original account first.
 
@@ -571,7 +684,12 @@ Upgrades automatically bind the one local user who has Auto Start enabled for th
 
 - The local `seat0` must have an X11 greeter with XTEST, valid X11 authorization for its own account and systemd-logind. The installer recognizes LightDM, GDM and SDDM. Choosing an X11 user desktop does not change the greeter's display protocol.
 - The host uses the current server, device ID, connection password and trusted-device restrictions. Sign-in supports ID connections, video, keyboard and mouse. Files, clipboard, audio, privacy screen and IP-only mode are unavailable. An unconfirmed password change, an authenticated proxy or a profile unavailable at boot (for example an encrypted home directory) prevents access.
-- The service runs as the display manager account. It obtains the current connection settings over a restricted local socket only when the greeter is active. Its temporary profile in `/run` is removed when the service stops. CrossDesk does not save the Linux sign-in password for this feature.
+- The service waits up to 30 seconds after the greeter closes. Signing in to a different account or Wayland, a timeout, signing out or another session switch ends the connection. Wait for CrossDesk to come online before connecting again.
+- Connections carried over from sign-in support video, keyboard and mouse control. The desktop user can disconnect one or all controllers from the controller list. While the service owns the ID, this computer can receive ID connections but cannot start outgoing ID connections. IP direct connections remain available if enabled. When all ID connections to the service end, the desktop app comes online with the same ID and full desktop features.
+- The sign-in screen has no lock option. After sign-in, **Lock screen on disconnect** requests a desktop lock when the last controller leaves. If the setting is off, a sole controller can select **Lock remote device** before disconnecting. A failed lock request leaves the connection open.
+- When the desktop takes over, CrossDesk refreshes the display list and uses the XRandR output name to keep the selected screen when possible. You can select monitors that were connected at sign-in but enabled only after sign-in. If the selected screen disconnects, CrossDesk switches to the first available screen. Video and input pause if all screens become unavailable and resume when a screen returns. Monitors plugged in during the connection may require a reconnect.
+- At the login screen and during the handoff, all ID controllers share one screen. You can switch screens again when only one ID controller remains.
+- The background service runs as the bound user and keeps the device identity and connection. The greeter and desktop each handle capture and input for their own session. The display manager account never receives the device key or connection password. The temporary profile in `/run` is removed when the service exits. CrossDesk does not save the Linux sign-in password.
 
 **Troubleshooting**
 
@@ -580,7 +698,7 @@ If the host stays offline, check over SSH while the sign-in screen is visible. R
 ```bash
 loginctl show-session "$(loginctl show-seat seat0 -p ActiveSession --value)" \
   -p Name -p Class -p Type -p Active -p Remote -p Display
-sudo journalctl -u crossdesk-x11-login@lightdm.service -b
+sudo journalctl -u crossdesk-x11-login@lightdm.service -u 'crossdesk-x11-profile@*.service' -b
 ```
 
 Expect `Class=greeter`, `Type=x11`, `Active=yes`, `Remote=no` and a local `Display` such as `:0`. Missing display numbers, inaccessible dynamic authorization paths, Wayland greeters and pre-boot disk decryption are unsupported.
@@ -592,6 +710,58 @@ Administrators who provisioned a separate device with `sudo crossdesk-x11-login 
 Update both desktop clients. The Linux host must have an existing local GNOME session managed by GDM. Select **Remember password** on the controller. A foreground control connection to the locked desktop prompts for the Linux account password. Select **Sign in automatically next time** to save it in the controller’s system credential store after GDM authenticates the account and the desktop unlocks. The saved password applies to that device and account.
 
 View-only connections and background DeskHub previews do not trigger an unlock. Complete additional authentication, such as a one-time code, on the system sign-in screen. Automatic unlock does not cover initial sign-in after boot, virtual desktops or other desktop environments.
+
+<a id="power-management"></a>
+
+## Remote power management
+
+Under **Recent connections**, click **…** on a saved device and hover over **Power management**. Choose **[Wake on LAN](#wake-on-lan)**, **Restart**, or **Shut down** from the menu on the right. You can also open power management from the device card in DeskHub. View-only sessions disable restart and shutdown.
+
+1. On the target computer, open **Settings → General → Power management → Manage**, turn on **Allow remote shutdown and restart** and save. This setting starts off, including when upgrading from device-specific grants. It cannot be enabled during incoming remote control.
+2. On the controller, open the target’s **Power management** menu and choose **Restart** or **Shut down**. Check the target and action, save your work and make sure you can turn the computer back on.
+3. When you confirm the action, CrossDesk uses the saved connection password. If the password is missing, unreadable or incorrect, enter the permanent password for this connection in the field that appears and confirm. Temporary passwords are unavailable.
+
+Anyone with the current permanent connection password can use these actions when enabled. If the target restricts control to [trusted devices](#trusted-devices), the controller must also be trusted. Turn off the power setting to revoke access or change the relevant password to invalidate the old one.
+
+CrossDesk checks signatures automatically and remembers the target’s identity. No manual pairing is needed. For an older IP record without an identity, connect directly once with the permanent password. If the identity changes, verify the target before removing its outdated history entry and connecting again.
+
+ID mode requires both devices online on the same signaling service that supports power routing. Direct mode uses a short encrypted connection on the existing LAN port without a cloud ID. Neither requires an active desktop stream. Supported targets include Windows desktops, service-managed Windows hosts and Linux desktops with noninteractive system power permissions. macOS targets are unavailable. Mobile devices retain their existing wake functions.
+
+On installed Windows builds, **Allow remote shutdown and restart** controls both the desktop app and the background service. With [autostart](#windows-service) enabled and the service online, you can also restart or shut down the computer before Windows sign-in. Turn off the switch and save to disable new requests in both modes. Exiting from the system tray stops the service until you reopen CrossDesk or boot the computer again.
+
+Update the app and service together on the target. If you previously enabled power management only for the desktop, turn it on and save once locally to grant access for the whole computer.
+
+**Accepted by OS** confirms submission. After a restart request, the controller waits for three consecutive offline checks, then three consecutive online checks and a matching device identity before reporting the device back online. A network interruption can cause the same sequence of events. To reconnect, start a connection manually.
+
+The controller monitors a restart for up to three minutes. A short outage or an unstable network may cause observation to time out. Check the device before retrying a timed-out or unknown result. Stopping observation cannot undo a submission.
+
+For multiple devices use **DeskHub → More → Power management**. Review skipped devices and entries marked `WoL ?`, which lack a saved local wake adapter. Batches require saved credentials, accept up to 32 devices and submit up to four requests at a time. Confirmation expires after 60 seconds. Closing the batch dialog stops further submissions.
+
+<a id="wake-on-lan"></a>
+
+## Wake on LAN for Windows
+
+First test wake from sleep while both computers are on the same local network. Windows supports waking from S3 sleep or explicit S4 hibernation. Some firmware also supports wake after shutdown. Windows does not guarantee wake from Fast Startup shutdown or S5. The adapter must remain powered. See [Microsoft’s power state guide](https://learn.microsoft.com/windows/win32/power/system-power-states).
+
+1. Prefer wired Ethernet. Enable Wake on LAN in the BIOS/UEFI and Wake on Magic Packet in the adapter driver. Follow the manufacturer's guidance on wake permissions, ErP and Fast Startup. Wi-Fi wake depends on the hardware and driver.
+2. On Windows, open **Settings → General → Power management → Manage → Wake on LAN**. Choose the physical adapter. The checks for driver settings, Fast Startup and autostart are read-only. They cannot confirm firmware support. Enable [autostart](#windows-service) in an installed build for access before sign-in.
+3. Optionally enable sharing and save. Connected, authorized controllers can receive the selected MAC and IPv4. Each controller saves the first offer locally. Turning off sharing leaves previously saved details on those computers. You can also enter the details manually.
+
+**Local wake** works from a desktop controller on the same broadcast subnet. Open **Recent connections → outgoing device card → … → Power management → Wake on LAN**. Verify the MAC and IPv4, leave the relay ID blank and click **Wake on LAN**. Direct IP records support local wake only. Review saved addresses after a network change.
+
+**On Android, iOS and HarmonyOS phones and tablets**, open **Recent connections → … → Wake on LAN** on the target card. Reconnect once after enabling adapter sharing on Windows to fill in missing details. Existing addresses are preserved. Deleting a record removes its wake settings.
+
+- For local wake, join the target’s Wi-Fi network, check the MAC and IPv4 and leave the relay ID blank. On iPhone or iPad, allow Local Network access. Local broadcast also requires an app signed with the [Apple multicast entitlement](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy). A desktop relay works without this entitlement.
+- For remote wake, use the nine-digit ID record. Copy **Settings → This device’s pairing info** and authorize the phone on the relay as described below. Enter only the relay ID on the phone. Both address fields can stay blank. Update the signaling server and the relay desktop client together.
+- Tap **Wake on LAN**. Keep the app in the foreground. Dismissing the dialog or moving to the background ends the wait. Mobile apps initiate requests. Online desktops act as relays.
+
+**Remote wake** requires a signaling server that supports wake requests. Use the same service for all three devices. Both the controller and the relay need an ID connection record for the target. The relay must be on the target’s subnet with the desktop app signed in and running, optionally in the tray.
+
+1. On the relay, [add the controller as a trusted device](#trusted-devices) and verify its ID and fingerprint. Open **Wake on LAN** on the target’s card, verify the target MAC and IPv4, enable **Relay wake requests for this device**, enter the authorized controller ID and save. Each target allows one controller.
+2. On the controller, open **Wake on LAN** for that target. On desktop, keep the relay switch off. Enter the relay computer’s ID in **Relay ID**. Click **Wake on LAN**. The relay uses its locally approved adapter details. The relay registers the target ID, controller ID and approved pairing public key with the signaling server. The server checks signatures and routes requests and receipts without requiring the MAC, LAN address or a public UDP port.
+3. To revoke the grant, turn off relaying on that target’s card and save, or delete the outgoing record on the relay. Removing controller trust also blocks its requests.
+
+A sent packet only confirms transmission. The controller waits up to 120 seconds for a fresh ID presence update or for the saved direct TCP endpoint to accept connections. Once the device is online, connect manually. Cancelling stops the wait. If the relay is unavailable, check the server version, clocks, trust and relay status.
 
 <a id="windows-service"></a>
 

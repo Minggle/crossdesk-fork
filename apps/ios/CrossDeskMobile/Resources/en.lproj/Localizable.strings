@@ -14,7 +14,7 @@
 "%1$@ 条未读" = "%1$@ unread items";
 "%1$@键盘页" = "%1$@ keyboard page";
 "%1$@，接收 %2$@，发送 %3$@，丢包率 %4$@" = "%1$@, receiving %2$@, sending %3$@, packet loss rate %4$@";
-"CrossDesk 使用局域网发现并建立原生 P2P 远程控制连接。" = "CrossDesk uses the local network to discover and establish native P2P remote control connections.";
+"CrossDesk 使用本地网络发现并连接局域网内的电脑。" = "CrossDesk uses the local network to find and connect to computers on your LAN.";
 "Ctrl+Alt+Del 需要远端启用 Windows 系统服务" = "Ctrl+Alt+Del requires remote activation of Windows system services";
 "GNU GPL 第 3 版" = "GNU GPL version 3";
 "OpenFEC 告知" = "OpenFEC notice";
@@ -42,7 +42,7 @@
 "全部已读" = "Mark all as read";
 "公告加载失败，请重试。" = "Announcement loading failed, please try again.";
 "公告详情" = "Announcement details";
-"共 %1$@ 条 · %2$@ 条未读" = "Total %1$@ items ·%2$@ unread items";
+"共 %1$@ 条 · %2$@ 条未读" = "Total %1$@ items · %2$@ unread items";
 "关于" = "About";
 "关于 CrossDesk" = "About CrossDesk";
 "关于，有新版本" = "About, there is a new version";
@@ -60,7 +60,7 @@
 "刷新公告" = "Refresh announcement";
 "剪贴板" = "Clipboard";
 "双向自动同步文本剪贴板" = "Auto-sync clipboard text both ways";
-"仅本次会话。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。" = "This session only. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.";
+"默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。" = "On by default. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.";
 "无法访问剪贴板，请重试。" = "Cannot access the clipboard. Please try again.";
 "剪贴板中没有文本" = "No text in clipboard";
 "剪贴板文本超过 128 KiB" = "Clipboard text exceeds 128 KiB";
@@ -241,7 +241,7 @@
 "拖动虚拟鼠标" = "Drag virtual mouse";
 "被控端不支持直接输入中文，请更新 macOS 被控端；也可先复制文字，通过远控菜单的剪贴板发送后粘贴" = "The controlled terminal does not support direct input of Chinese, please update the macOS controlled terminal; you can also copy the text first, send it through the clipboard of the remote control menu and then paste it";
 "被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。" = "The remote privacy screen was unlocked using the local shortcut. Lock it again to restore privacy and disable local shortcut unlocking.";
-"被控端平台：%1$@" = "Controlled terminal platform:%1$@";
+"被控端平台：%1$@" = "Controlled terminal platform: %1$@";
 "被控端版本过低，请升级到最新版本。" = "The controlled version is too low, please upgrade to the latest version.";
 "被控端编码器" = "Remote encoder";
 "视频" = "Video";
@@ -314,8 +314,10 @@
 "App Store 暂无可用更新" = "No update is currently available in the App Store";
 "暂时无法在当前地区的 App Store 查询到此应用" = "This app could not be found in the App Store for the current region";
 "新版本需要 iOS %1$@ 或更高版本" = "The new version requires iOS %1$@ or later";
+"跟随本机屏幕" = "Match this screen";
 "被控端分辨率" = "Remote display resolution";
 "设备不支持" = "Unsupported";
+"屏幕尺寸自适应调整中" = "Adjusting screen size";
 "等待电脑端确认…" = "Waiting for confirmation from the computer...";
 "将配对信息添加到被控端的可信设备列表，并核对指纹。" = "Add this pairing information to the controlled device’s trusted list and verify the fingerprint.";
 "本机配对信息" = "This device’s pairing info";
@@ -438,6 +440,7 @@
 "轻点选中，双指缩放，再点编辑" = "Tap to select, pinch to resize, tap again to edit";
 "调整大小" = "Resize";
 "原生触控" = "Native touch";
+"点击输入框自动弹出键盘" = "Show keyboard when tapping a text field";
 "显示" = "Show";
 "隐藏" = "Hide";
 "会话设置" = "Session settings";
@@ -522,3 +525,12 @@
 "映射方案" = "Key layout";
 "快捷键习惯" = "Familiar shortcuts";
 "物理位置" = "Physical positions";
+"远程开机" = "Wake on LAN";
+"唤醒代理 ID（留空则本地发送）" = "Relay ID (blank for local broadcast)";
+"正在发送唤醒请求…" = "Sending wake request…";
+"已发送唤醒包，等待设备上线…" = "Packet sent. Waiting for the device…";
+"无法发送，请检查网卡和所在子网。" = "Send failed. Check the adapter and subnet.";
+"代理不可用，请检查授权和服务端版本。" = "Relay unavailable. Check permissions and server version.";
+"等待超时，请检查电源和网络唤醒设置。" = "Timed out. Check power and Wake on LAN settings.";
+"请检查 MAC、IPv4 和设备 ID。" = "Check MAC, IPv4 and device IDs.";
+"在 iOS 上发送唤醒包需要允许访问本地网络，且应用签名须具备组播权限。" = "Local wake on iOS requires Local Network access and an app signed with the multicast entitlement.";

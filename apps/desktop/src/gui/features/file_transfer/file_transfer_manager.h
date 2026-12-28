@@ -50,7 +50,12 @@ class FileTransferManager {
   void SetBrowserSupport(PeerEventHandler* handler, const std::string& remote, bool supported,
                          HostPlatform platform, bool drag_sources);
   bool SupportsDragSources(const std::string& remote);
-  bool BrowserSupported(const std::string& remote);
+  enum class BrowserStatus { Unavailable, Available, Requested, Open };
+  BrowserStatus BrowserStatusFor(const std::string& remote);
+  bool BrowserSupported(const std::string& remote) {
+    return BrowserStatusFor(remote) != BrowserStatus::Unavailable;
+  }
+  bool TakeBrowserReady(const std::string& remote, uint64_t generation);
   bool BrowserConnected(const std::string& remote);
   bool HandleBrowser(const char* data, size_t size, PeerEventHandler* handler,
                      const std::string& remote);
@@ -90,14 +95,10 @@ class FileTransferManager {
                         const std::string& label, PeerEventHandler* expected = nullptr);
   void UpdateProgress(FileTransferState& state,
                       const file_transfer::SendState& progress,
-                      std::chrono::steady_clock::time_point now);
+                      TransferRates rates);
   void UpdateReceiveProgress(const file_transfer::ReceiveState& progress,
                              std::unordered_map<uint32_t, size_t>& notifications,
                              const std::string& remote_id);
-  struct ReceiveRateSample {
-    std::chrono::steady_clock::time_point updated;
-    uint64_t bytes = 0;
-  };
   std::mutex workers_mutex_, sessions_mutex_, wake_mutex_;
   std::condition_variable wake_;
   std::vector<std::future<void>> workers_;
@@ -109,8 +110,8 @@ class FileTransferManager {
   FileTransferState global_state_;
   // Keep received files separate from outgoing queues.
   FileTransferState received_state_;
-  // Guarded by received_state_.file_transfer_list_mutex_.
-  std::unordered_map<uint32_t, ReceiveRateSample> receive_rate_samples_;
+  // Received files and batches use unique local IDs and share the receive list lock.
+  std::unordered_map<uint32_t, TransferRateSampler> rate_samples_;
   // The batch headers and incoming reservations share the receive list lock.
   std::map<std::string, FileTransferState::FileTransferInfo> batches_;
   std::map<uint32_t, FileTransferState::FileTransferInfo> archived_uploads_;
@@ -118,7 +119,12 @@ class FileTransferManager {
   std::set<std::pair<std::string, uint32_t>> legacy_downloads_;
   std::mutex browser_mutex_;
   std::map<std::string, std::shared_ptr<PeerEventHandler>> browser_peers_;
-  std::set<std::string> browser_opened_;
+  struct BrowserAccess {
+    bool opened = false;  // Only a local OpenBrowser can grant directory access.
+    bool requested = false;
+    bool refresh_pending = false;
+  };
+  std::map<std::string, BrowserAccess> browser_access_;
   struct BrowserCapabilities { bool supported; HostPlatform platform; bool drag_sources; };
   std::map<std::string, BrowserCapabilities> browser_capabilities_;
   FileBrowser browser_;

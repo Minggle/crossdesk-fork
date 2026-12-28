@@ -16,20 +16,28 @@
 
 namespace crossdesk {
 
+// Persisted values also define the order of the control bar menu.
+enum class StreamCursorMode { Local = 0, Remote = 1, Hidden = 2 };
+
 struct ToolbarPreferences {
   bool privacy_screen = false;
   bool audio = true;
   bool microphone = false;
   bool fullscreen = false;
   bool lock_remote = false;
+  std::optional<StreamCursorMode> cursor_mode;
 };
 
 class RemoteDisplaySettingsStore {
 public:
   bool Load(const std::filesystem::path &path);
   std::vector<DisplayResolutionPreference> GetResolutions(const std::string &device) const;
+  bool FollowsController(const std::string &device, const std::string &display_key) const;
   bool RememberResolution(const std::string &device,
-                          const DisplayResolutionPreference &preference);
+                          const DisplayResolutionPreference &preference,
+                          bool follow_controller = false);
+  int GetScale(const std::string &device, const DisplayResolutionInfo &display) const;
+  bool RememberScale(const std::string &device, const DisplayResolutionInfo &display);
 
   std::optional<VideoSettings> GetVideoSettings(const std::string &device) const;
   bool RememberVideoSettings(const std::string &device, const VideoSettings &settings);
@@ -37,19 +45,16 @@ public:
   ToolbarPreferences GetToolbarPreferences(const std::string &device) const;
   bool RememberToolbarSetting(const std::string &device,
                               bool ToolbarPreferences::*setting, bool enabled);
+  bool RememberCursorMode(const std::string &device, StreamCursorMode mode);
 
 private:
-  using Resolutions = std::map<std::string, std::vector<DisplayResolutionPreference>>;
-  using VideoPreferences = std::map<std::string, VideoSettings>;
-  using Toolbars = std::map<std::string, ToolbarPreferences>;
-  bool Save(const Resolutions &resolutions, const VideoPreferences &video,
-            const Toolbars &toolbars) const;
-
+  bool SaveToolbarLocked(const std::string &device, const ToolbarPreferences &saved);
   mutable std::mutex mutex_;
   std::filesystem::path path_;
-  Resolutions resolutions_;
-  VideoPreferences video_;
-  Toolbars toolbars_;
+  std::map<std::string, std::vector<DisplayResolutionPreference>> fixed_resolutions_;
+  std::map<std::string, std::map<std::string, int>> scales_;
+  std::map<std::string, VideoSettings> video_;
+  std::map<std::string, ToolbarPreferences> toolbars_;
 };
 
 } // namespace crossdesk

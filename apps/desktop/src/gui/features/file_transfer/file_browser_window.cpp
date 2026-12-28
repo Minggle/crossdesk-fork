@@ -4,13 +4,14 @@
 #include <any>
 #include <cctype>
 #include <climits>
-#include <cstdio>
 extern unsigned char fa_solid_900_ttf[];
 extern unsigned int fa_solid_900_ttf_len;
 #include "ui/model_update.h"
+#include "ui/progress_text.h"
 #include "ui/ui_theme.h"
 #include "localization.h"
 #if defined(__APPLE__)
+#include "platform/macos/gui/tray/mac_tray.h"
 #include "platform/window_drag.h"
 #elif defined(_WIN32)
 #ifndef NOMINMAX
@@ -23,13 +24,7 @@ extern unsigned int fa_solid_900_ttf_len;
 namespace crossdesk {
 namespace {
 slint::SharedString S(std::string_view value) { return slint::SharedString(value); }
-std::string Size(uint64_t bytes) {
-  const char* units[] = {"B", "KB", "MB", "GB", "TB"};
-  double value = bytes; int unit = 0;
-  while (value >= 1024 && unit < 4) { value /= 1024; ++unit; }
-  char text[64]; std::snprintf(text, sizeof(text), unit ? "%.1f %s" : "%.0f %s", value, units[unit]);
-  return text;
-}
+std::string Size(uint64_t bytes) { return FormatFileSize(bytes, 1); }
 bool IsWindowsPath(const std::string& path) {
   return (path.size() > 1 && std::isalpha(static_cast<unsigned char>(path[0])) &&
           path[1] == ':') || path.starts_with("\\\\");
@@ -56,7 +51,7 @@ FileBrowserWindow::FileBrowserWindow(FileTransferManager& transfers, std::string
     bool controller, int language)
     : transfers_(transfers), remote_(std::move(remote)),
       connection_generation_(transfers_.browser().Generation(remote_)),
-      language_(language) {
+      controller_(controller), language_(language) {
   transfers_.browser().TakeEvents(remote_);
   window_->window().window_handle().register_font_from_data(
       fa_solid_900_ttf, fa_solid_900_ttf_len);
@@ -65,8 +60,6 @@ FileBrowserWindow::FileBrowserWindow(FileTransferManager& transfers, std::string
   window_->window().set_size(slint::LogicalSize({900, 620}));
   UpdateActionLabels(language);
   SetPeerName("");
-  window_->set_local_role(S(controller ? Tr("控制端", "Controller") : Tr("被控端", "Host")));
-  window_->set_remote_role(S(controller ? Tr("被控端", "Host") : Tr("控制端", "Controller")));
   window_->set_local_entries(panes_[0].rows); window_->set_local_tree(panes_[0].tree);
   window_->set_remote_entries(panes_[1].rows); window_->set_remote_tree(panes_[1].tree);
   window_->set_tasks(tasks_);
@@ -190,12 +183,31 @@ FileBrowserWindow::FileBrowserWindow(FileTransferManager& transfers, std::string
     next_sync_ = {};
   });
   window_->window().on_close_requested([this] {
-    show_pending_ = false;
-    CancelDrag();
-    window_->hide(); return slint::CloseRequestResponse::KeepWindowShown;
+    if (!window_->get_close_prompt_open()) {
+      CancelDrag();
+      if (should_confirm_close_ && should_confirm_close_() && SessionConnected())
+        window_->set_close_prompt_open(true);
+      else
+        Close(false);
+    }
+    return slint::CloseRequestResponse::KeepWindowShown;
   });
+  window_->on_confirm_close([this](bool dont_ask_again) { Close(dont_ask_again); });
   Navigate(false, ""); Navigate(true, "");
 }
+
+void FileBrowserWindow::SetStandaloneCloseHandler(std::function<bool()> should_confirm,
+                                                  std::function<void(bool)> disconnect) {
+  should_confirm_close_ = std::move(should_confirm);
+  disconnect_ = std::move(disconnect);
+}
+
+void FileBrowserWindow::Close(bool dont_ask_again) {
+  show_pending_ = false;
+  window_->hide();
+  if (disconnect_ && SessionConnected()) disconnect_(dont_ask_again);
+}
+
 void FileBrowserWindow::SetTheme(ThemePreference preference) {
   ui_theme::Apply(window_, preference);
 #if defined(_WIN32)
@@ -210,10 +222,29 @@ void FileBrowserWindow::SetPeerName(const std::string& name) {
 void FileBrowserWindow::UpdateActionLabels(int language) {
   language_ = language;
   window_->set_chinese(language == 0 || language == 3);
+  const auto& controller = localization::Literal("控制端", language);
+  const auto& host = localization::Literal("被控端", language);
+  window_->set_local_role(S(controller_ ? controller : host));
+  window_->set_remote_role(S(controller_ ? host : controller));
+  window_->set_waiting_title(S(localization::Literal("等待控制端打开文件传输", language)));
+  window_->set_waiting_instruction(S(localization::Literal(
+      "请让控制端展开远控窗口的工具栏，点击文件夹按钮。", language)));
+  window_->set_waiting_detail(S(localization::Literal(
+      "本次连接只需打开一次，无需指定接收目录。", language)));
+  window_->set_waiting_status(S(localization::Literal("控制端打开文件传输后即可发送", language)));
+  window_->set_still_waiting_text(S(localization::Literal("控制端尚未打开文件传输", language)));
+  window_->set_refresh_controller_text(S(localization::Literal("刷新控制端目录", language)));
+  window_->set_retry_text(S(localization::Literal("重试", language)));
   window_->set_send_local_text(S(localization::Literal("发送到本机", language)));
-  window_->set_send_remote_text(S(localization::Literal("发送到远端", language)));
+  window_->set_send_remote_text(S(localization::Literal(controller_ ? "发送到远端" : "发送到控制端", language)));
   window_->set_clear_completed_text(S(localization::Literal("清除已完成", language)));
   window_->set_open_directory_text(S(localization::Literal("打开目录", language)));
+  window_->set_close_title(S(localization::Literal("关闭文件传输窗口？", language)));
+  window_->set_close_warning(S(localization::Literal(
+      "关闭后将断开连接，并取消正在传输和排队的任务。", language)));
+  window_->set_dont_ask_again_text(S(localization::Literal("下次不再提示", language)));
+  window_->set_cancel_text(S(localization::Literal("取消", language)));
+  window_->set_disconnect_text(S(localization::Literal("断开连接", language)));
 }
 bool FileBrowserWindow::PresentsResult(uint32_t id,
     FileTransferManager::FileTransferState::FileTransferStatus status) const {
@@ -230,11 +261,17 @@ void FileBrowserWindow::Show(bool expand_tasks) {
   if (!Tick()) return;
   if (Visible()) {
     window_->window().set_minimized(false);
+#if defined(__APPLE__)
+    MacActivateWindow(window_->window().appkit_view());
+#elif defined(_WIN32)
+    SetForegroundWindow(window_->window().win32_hwnd());
+#endif
   } else {
     show_pending_ = true;
     ShowWhenReady();
   }
-  if (!panes_[1].busy && !panes_[1].error.empty()) Navigate(true, panes_[1].path);
+  if (!panes_[1].busy && (window_->get_waiting_for_controller() || !panes_[1].error.empty()))
+    Navigate(true, panes_[1].path);
 }
 void FileBrowserWindow::ShowWhenReady() {
   if (!show_pending_ || !NativeWindowReady(window_->window())) return;
@@ -369,7 +406,8 @@ void FileBrowserWindow::UpdateTree(bool remote) {
   ui::UpdateModelRows(*pane.tree, std::move(rows));
 }
 bool FileBrowserWindow::TransferReady() const {
-  return window_->get_connected() && panes_[0].loaded && panes_[1].loaded &&
+  return window_->get_connected() && !window_->get_waiting_for_controller() &&
+      panes_[0].loaded && panes_[1].loaded &&
       !panes_[0].busy && !panes_[1].busy && panes_[0].error.empty() && panes_[1].error.empty() &&
       panes_[0].path != "@roots" && panes_[1].path != "@roots" &&
       std::string(window_->get_local_path()) == panes_[0].path &&
@@ -445,7 +483,8 @@ bool FileBrowserWindow::QueueTransfer(bool download, const std::vector<std::stri
   if (!transfers_.Copy(remote_, paths, destination, download)) return false;
   next_sync_ = {};
   window_->set_tasks_expanded(true);
-  Notice(Tr("正在准备传输 → ", "Preparing transfer → ") + destination, false);
+  Notice(Tr("正在准备 ", "Preparing ") + std::to_string(paths.size()) +
+         Tr(" 项 → ", paths.size() == 1 ? " item → " : " items → ") + destination, false);
   panes_[download].selected.clear(); UpdatePane(download);
   return true;
 }
@@ -459,9 +498,9 @@ void FileBrowserWindow::Notice(const std::string& message, bool error) {
   window_->set_notice(S(message)); window_->set_notice_error(error);
 }
 std::string FileBrowserWindow::Error(const std::string& code) const {
-  if (code == "timeout") return Tr("远端未响应，请确认两端已更新至支持文件浏览的版本后重试。", "Peer did not respond. Update both ends to a version that supports file browsing, then retry.");
+  if (code == "timeout") return localization::Literal("远端响应超时，请检查连接后重试。", language_);
   if (code == "disconnected") return Tr("连接已断开，请重新连接后打开文件管理器。", "Disconnected. Reconnect and reopen the file manager.");
-  if (code == "browser_not_open") return Tr("请先在控制端打开本连接的文件管理器，再浏览控制端目录。", "Open this connection's file manager on the controller to enable browsing its folders.");
+  if (code == "browser_not_open") return localization::Literal("等待控制端打开文件传输", language_);
   if (code == "directory_unavailable") return Tr("无法打开目录，请检查路径和访问权限后刷新。", "Cannot open folder. Check the path and access permissions, then refresh.");
   if (code == "pagination_unsupported") return Tr("远端版本无法完整读取此目录，请更新远端后重试。", "Update the remote app to load every item in this folder.");
   if (code == "invalid_listing" || code == "listing_expired") return Tr("目录列表未能完整加载，请刷新重试。", "The folder listing could not be fully loaded. Refresh to retry.");
@@ -481,14 +520,18 @@ ui::BrowserTask FileBrowserWindow::TaskRow(const FileInfo& task) const {
   row.id = static_cast<int>(task.file_id); row.name = S(task.file_name); row.receiving = task.receiving;
   row.size = S(Size(task.file_size));
   row.active = task.status == Status::Queued || task.status == Status::Sending || task.status == Status::Receiving || task.status == Status::Cancelling;
+  row.queued = task.status == Status::Queued;
   row.failed = task.status == Status::Failed;
   row.can_cancel = !task.batch && (task.status == Status::Queued || task.status == Status::Sending || task.status == Status::Receiving);
   row.progress = task.status == Status::Completed ? 1.f : task.file_size ? std::clamp(float(task.sent_bytes) / task.file_size, 0.f, 1.f) : 0.f;
-  if (row.active)
-    row.detail = S(Tr("已传输 ", "Transferred ") + Size(task.sent_bytes) +
-        (task.rate_bps ? "  ·  " + Size(task.rate_bps / 8) + "/s" : ""));
+  if (row.active && !row.queued && !task.batch)
+    row.detail = S(Tr("已传输 ", "Transferred ") + Size(task.sent_bytes));
+  if (task.Transferring()) {
+    row.speed = S(FormatTransferRate(task.rates.current_bps));
+    row.remaining_time = S(FormatTransferRemaining(task.rates.RemainingSeconds(task.RemainingBytes()), language_));
+  }
   switch (task.status) {
-    case Status::Queued: row.status = S(Tr("排队中", "Queued")); break;
+    case Status::Queued: row.status = S(Tr("待传", "Queued")); break;
     case Status::Sending: row.status = S(Tr("发送中 ", "Sending ") + std::to_string(int(row.progress * 100)) + "%"); break;
     case Status::Receiving: row.status = S(Tr("接收中 ", "Receiving ") + std::to_string(int(row.progress * 100)) + "%"); break;
     case Status::Completed: row.status = S(Tr("已完成", "Completed")); break;
@@ -500,15 +543,22 @@ ui::BrowserTask FileBrowserWindow::TaskRow(const FileInfo& task) const {
   }
   if (task.batch) {
     const auto& batch = *task.batch;
-    row.group = true;
     row.expanded = expanded_tasks_.count(task.file_id);
-    std::string counts = std::to_string(batch.completed) + " / " +
-        std::to_string(batch.files) + Tr(" 个文件", " files");
-    if (batch.failed) counts += " · " + std::to_string(batch.failed) + Tr(" 个失败", " failed");
-    if (batch.cancelled) counts += " · " + std::to_string(batch.cancelled) + Tr(" 个已取消", " cancelled");
-    row.detail = S(counts + " · " + Size(task.sent_bytes) + " / " + Size(task.file_size));
-    if (!batch.error.empty()) row.detail = S(std::string(row.detail) + " · " + Error(batch.error));
-    if (task.status == Status::Queued) row.status = S(Tr("正在准备", "Preparing"));
+    if (batch.files > 1 && batch.waiting)
+      row.waiting = S(FormatQueuedFiles(batch.waiting, language_));
+    if (row.queued && !batch.waiting) row.status = S(localization::Literal("正在准备", language_));
+    std::string detail;
+    if (batch.files) {
+      detail = Tr("已完成 ", "Completed ") + std::to_string(batch.completed) + " / " +
+          std::to_string(batch.files) + Tr(" 个文件", batch.files == 1 ? " file" : " files");
+      if (batch.failed) detail += " · " + std::to_string(batch.failed) + Tr(" 个失败", " failed");
+      if (batch.cancelled) detail += " · " + std::to_string(batch.cancelled) + Tr(" 个已取消", " cancelled");
+      detail += " · " + Size(task.sent_bytes) + " / " + Size(task.file_size);
+    } else {
+      row.size = "";
+    }
+    if (!batch.error.empty()) detail += (detail.empty() ? "" : " · ") + Error(batch.error);
+    row.detail = S(detail);
   }
   if (task.receiver_at_limit) {
     const auto& reason = localization::file_receive_limit_reached[language_];
@@ -533,23 +583,35 @@ void FileBrowserWindow::UpdateTasks(std::chrono::steady_clock::time_point now) {
   for (const auto& [_, task] : history_)
     if (task.parent_id) children[task.parent_id].push_back(&task);
 
-  size_t count = 0, active = 0, failed = 0;
+  FileTransferManager::FileTransferState::FileCounts totals;
+  bool preparing = false;
   std::vector<ui::BrowserTask> rows;
   for (auto it = history_.rbegin(); it != history_.rend(); ++it) {
     const auto& [id, task] = *it;
     if (task.parent_id || dismissed_.count(id)) continue;
     auto row = TaskRow(task);
-    ++count;
-    active += row.active;
-    failed += row.failed;
+    row.group = children.contains(id);
+    task.CountFiles(totals);
+    preparing |= task.batch && !task.batch->queued;
     rows.push_back(std::move(row));
     if (expanded_tasks_.count(id)) {
       for (const auto* child : children[id]) rows.push_back(TaskRow(*child));
     }
   }
-  const auto summary = std::to_string(count) + Tr(" 项", " items") +
-      (active ? " · " + std::to_string(active) + Tr(" 项进行中", " active") : "") +
-      (failed ? " · " + std::to_string(failed) + Tr(" 项失败", " failed") : "");
+  std::string summary;
+  const auto append = [&](const std::string& text) {
+    if (!summary.empty()) summary += " · ";
+    summary += text;
+  };
+  if (totals.files) append(std::to_string(totals.files) + Tr(" 个文件", totals.files == 1 ? " file" : " files"));
+  if (totals.transferring) append(std::to_string(totals.transferring) + Tr(" 个传输中", " active"));
+  if (totals.waiting) append(FormatQueuedFiles(totals.waiting, language_));
+  if (preparing) append(localization::Literal("正在准备", language_));
+  if (totals.cancelling) append(std::to_string(totals.cancelling) + Tr(" 个正在取消", " cancelling"));
+  if (totals.completed) append(std::to_string(totals.completed) + Tr(" 个已完成", " completed"));
+  if (totals.failed) append(std::to_string(totals.failed) + Tr(" 个失败", " failed"));
+  if (totals.cancelled) append(std::to_string(totals.cancelled) + Tr(" 个已取消", " cancelled"));
+  if (summary.empty() && !rows.empty()) summary = Tr("已完成", "Completed");
   window_->set_task_summary(S(summary));
   ui::UpdateModelRows(*tasks_, std::move(rows));
 }
@@ -581,7 +643,7 @@ bool FileBrowserWindow::Tick() {
       if (!ok || !window_->get_notice_error())
         Notice(ok ? event.result.value("message", "") == "cancelling"
                     ? Tr("正在取消传输…", "Cancelling transfer…")
-                    : Tr("已加入传输队列", "Added to transfer queue")
+                    : Tr("已加入队列，文件将依次传输", "Added to the queue. Files transfer one at a time.")
                   : Error(event.result.value("error", "unknown")), !ok);
       if (ok) refresh_at_ = now + std::chrono::seconds(1);
       continue;
@@ -602,8 +664,16 @@ bool FileBrowserWindow::Tick() {
     }
     requests_.erase(found);
     if (!request.tree) pane.busy = false;
-    if (!event.result.value("ok", false)) {
-      pane.error = Error(event.result.value("error", "unknown"));
+    const bool ok = event.result.value("ok", false);
+    const auto error = ok ? std::string{} : event.result.value("error", "unknown");
+    if (request.remote && !request.tree) {
+      window_->set_waiting_for_controller(!controller_ && error == "browser_not_open");
+      window_->set_remote_timeout(error == "timeout");
+      if (error == "timeout") window_->set_retry_path(S(request.path));
+    }
+    if (!ok) {
+      pane.error = request.remote && !request.tree && window_->get_waiting_for_controller()
+          ? std::string{} : Error(error);
       if (request.tree) pane.expanded.erase(request.path);
     } else {
       try {
@@ -655,6 +725,11 @@ bool FileBrowserWindow::Tick() {
     }
     UpdatePane(request.remote); UpdateTree(request.remote);
   }
+  // Keep the local selection intact. Consume the notification only after
+  // the outstanding list reply, even if the two arrive out of order.
+  if (window_->get_waiting_for_controller() && !panes_[1].busy &&
+      transfers_.TakeBrowserReady(remote_, connection_generation_))
+    Navigate(true, panes_[1].path);
   UpdateTasks(now);
   if (!window_->get_drag_active() && refresh_at_ != std::chrono::steady_clock::time_point{} && now >= refresh_at_) {
     refresh_at_ = {};

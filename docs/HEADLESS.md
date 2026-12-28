@@ -66,11 +66,11 @@ xmake r crossdesk --headless
 
 设置菜单与 GUI 共用 `config.ini`，每项修改校验通过后立即保存，无需另执行保存命令。输入 `cancel` 放弃正在编辑的值。控制台状态、菜单、密码提示和帮助使用所选界面语言，所有语言共用相同的命令名称。
 
-可选择 `h264`、`h265` 或 `av1`。默认的 `h265` 在双方支持硬件 HEVC 时优先使用 H.265，否则回退到 H.264。选择 `h264` 可固定使用 H.264。升级时，原有的 H.264/H.265 设置会迁移为 `h265`，AV1 保持不变。旧命令中的 `h264/h265` 仍作为 `h265` 的别名。H.264 优先使用硬件编解码，不可用或初始化失败时回退到软件。在启用 CUDA 的 Linux x86-64 构建中，AV1 分别探测 NVENC 编码和 NVDEC 解码能力，缺少对应硬件时使用 SVT-AV1 编码或 dav1d 解码。硬件加速不再提供独立开关，旧配置中的 `hardware_video_codec` 会自动清理。
+可选择 `h264`、`h265` 或 `av1`。默认的 `h265` 在双方支持硬件 HEVC 时优先使用 H.265，否则回退到 H.264。选择 `h264` 可固定使用 H.264。升级时，原有的 H.264/H.265 设置会迁移为 `h265`，AV1 保持不变。旧命令中的 `h264/h265` 仍作为 `h265` 的别名。Linux 上的 H.264 和 H.265 编解码优先使用 VA-API，不可用时，启用 CUDA 的构建会尝试 NVENC 或 NVDEC。H.264 还可回退到 OpenH264。在启用 CUDA 的 Linux x86-64 构建中，AV1 分别探测 NVENC 编码和 NVDEC 解码能力，缺少对应硬件时使用 SVT-AV1 编码或 dav1d 解码。硬件加速不再提供独立开关，旧配置中的 `hardware_video_codec` 会自动清理。
 
 | 设置名称 | 可选值 / 格式 | 生效方式 |
 | --- | --- | --- |
-| `language` | `system` / `zh-CN` / `en-US` / `ru-RU` / `zh-Hant` / `ja` / `ko` / `de` / `fr` / `es` / `pt-BR` / `tr` / `he` / `vi` | 立即切换控制台和 GUI 语言，下次启动保留 |
+| `language` | `system` / `zh-CN` / `en-US` / `ru-RU` / `zh-Hant` / `ja` / `ko` / `de` / `fr` / `es` / `pt-BR` / `tr` / `he` / `vi` / `ar` | 立即切换控制台和 GUI 语言，下次启动保留 |
 | `codec` | `h264` / `h265` / `av1` | 保存后重新连接 |
 | `turn` | `off` / `auto` / `udp` / `tcp` / `relay` | 下次远程连接生效。`udp` 和 `tcp` 分别强制用指定协议中继，`relay` 仅使用服务端提供的中继 |
 | `network_proxy` | `http://proxy:8080`、`socks5://proxy:1080`、`system` 或 `off` | 通过固定代理连接 ID 服务，并使用经代理的 TCP 中继传输远控数据 |
@@ -118,6 +118,8 @@ Debian/Ubuntu 的普通版 `crossdesk` 不依赖 Xvfb 或 Xfce，复用已有桌
 sudo apt install xvfb xfce4 dbus
 crossdesk --headless-size 1920x1080 --headless-session startxfce4
 ```
+
+使用 **画面设置 → 分辨率 → 跟随控制端窗口** 时，CrossDesk 可在自建的 Xvfb 桌面上临时匹配视频区尺寸。`--headless-size` 决定初始尺寸和匹配上限。例如，上限为 1920×1080 时，1366×758 的视频区可直接匹配，2160×1440 的视频区会按比例匹配到 1620×1080。最后一个控制端断开后，桌面恢复到首次调整前的分辨率。
 
 默认分辨率为 1920×1080，宽高必须是 320–8192 范围内的偶数。`--headless-session` 接收一个可执行程序名称或路径，通过独立的 `dbus-run-session` 启动。需要参数时，创建可执行脚本，在脚本中用 `exec` 启动桌面或窗口管理器。
 

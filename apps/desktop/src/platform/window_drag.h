@@ -1,8 +1,11 @@
 #pragma once
 
+#include <display_resolution.h>
+
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace crossdesk {
 
@@ -19,6 +22,9 @@ bool ConfigureOpaqueWindowChrome(void* slint_view);
 // Centers the complete AppKit window frame in its screen's usable area.
 // Returns false until its native window and screen are ready.
 bool CenterNativeWindowOnScreen(void* slint_view);
+DisplayResolution MacPrimaryDesktopResolution(float& scale);
+bool MacStreamViewportModes(void* stream_view, float windowed_titlebar_height, bool logical,
+                            std::vector<DisplayResolution>& modes);
 
 // Configures the connection or DeskHub window with a native titlebar.
 // Only DeskHub is resizable. |slint_view| is its AppKit NSView*.
@@ -35,10 +41,8 @@ bool IsGalleryWindowActive();
 bool MaximizeGalleryWindowWithoutAnimation();
 bool IsGalleryWindowMaximized();
 
-// AppKit chooses the presentation when entering a fullscreen Space. The setter
-// affects subsequent entries, and the getter reports the mode for this window.
+// AppKit applies this preference the next time a window enters a fullscreen Space.
 void SetMacStreamImmersiveFullscreen(bool enabled);
-bool IsMacStreamImmersiveFullscreen(void* slint_view);
 // Called before hiding/destroying the owning stream window, even if AppKit
 // does not emit NSWindowWillCloseNotification.
 void ReleaseMacStreamFullscreenPresentation(void* slint_view);
@@ -63,6 +67,7 @@ float StreamWindowVideoTransitionInset(void* view, float content_width, float co
 bool IsStreamWindowActive(void* slint_view);
 bool IsMacStreamKeyboardTarget(void* slint_view);
 bool IsMacCrossDeskKeyboardEvent();
+int MacWindowShortcut(int fallback);
 // Zero until the window first becomes key. Newer activations have larger values.
 std::uint64_t StreamWindowActivationOrder(void* slint_view);
 bool MacFileDragScreenPoint(void* slint_view, float x, float y, int& screen_x, int& screen_y);

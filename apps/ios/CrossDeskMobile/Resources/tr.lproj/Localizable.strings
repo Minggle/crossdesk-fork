@@ -14,7 +14,7 @@
 "%1$@ 条未读" = "%1$@ okunmamış bildirim";
 "%1$@键盘页" = "%1$@ klavye sayfası";
 "%1$@，接收 %2$@，发送 %3$@，丢包率 %4$@" = "%1$@, alınan %2$@, gönderilen %3$@, paket kaybı %4$@";
-"CrossDesk 使用局域网发现并建立原生 P2P 远程控制连接。" = "CrossDesk, yakındaki cihazları bulmak ve doğrudan P2P uzaktan denetim bağlantıları kurmak için yerel ağı kullanır.";
+"CrossDesk 使用本地网络发现并连接局域网内的电脑。" = "CrossDesk, bilgisayarları bulmak ve onlara bağlanmak için yerel ağı kullanır.";
 "Ctrl+Alt+Del 需要远端启用 Windows 系统服务" = "Ctrl+Alt+Del için uzak cihazda CrossDesk Windows hizmeti etkin olmalıdır";
 "GNU GPL 第 3 版" = "GNU GPL sürüm 3";
 "OpenFEC 告知" = "OpenFEC bildirimi";
@@ -60,7 +60,7 @@
 "刷新公告" = "Duyuruları yenile";
 "剪贴板" = "Pano";
 "双向自动同步文本剪贴板" = "Pano metnini iki yönde otomatik eşitle";
-"仅本次会话。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。" = "Yalnızca bu oturumda geçerlidir. Uygulamaya döndüğünüzde yeni kopyalanan metin uzak bilgisayara gönderilir. Orada kopyalanan metin yerel panonun içeriğini değiştirir.";
+"默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。" = "Varsayılan olarak açıktır. Uygulamaya döndüğünüzde yeni kopyalanan metin uzak bilgisayara gönderilir. Orada kopyalanan metin yerel panonun içeriğini değiştirir.";
 "无法访问剪贴板，请重试。" = "Panoya erişilemedi. Tekrar deneyin.";
 "剪贴板中没有文本" = "Panoda metin yok";
 "剪贴板文本超过 128 KiB" = "Panodaki metin 128 KiB sınırını aşıyor";
@@ -314,8 +314,10 @@
 "App Store 暂无可用更新" = "Şu anda App Store’da güncelleme yok";
 "暂时无法在当前地区的 App Store 查询到此应用" = "Uygulama şu anda bölgenizin App Store mağazasında bulunamadı";
 "新版本需要 iOS %1$@ 或更高版本" = "Yeni sürüm için iOS %1$@ veya üzeri gerekir";
+"跟随本机屏幕" = "Bu ekrana sığdır";
 "被控端分辨率" = "Uzak ekran çözünürlüğü";
 "设备不支持" = "Cihaz desteklemiyor";
+"屏幕尺寸自适应调整中" = "Ekran boyutu ayarlanıyor";
 "等待电脑端确认…" = "Bilgisayarın onayı bekleniyor…";
 "将配对信息添加到被控端的可信设备列表，并核对指纹。" = "Eşleştirme bilgilerini denetlenen cihazın güvenilen cihazlar listesine ekleyin ve parmak izini doğrulayın.";
 "本机配对信息" = "Bu cihazın eşleştirme bilgileri";
@@ -438,6 +440,7 @@
 "轻点选中，双指缩放，再点编辑" = "Seçmek için dokunun, iki parmakla boyutlandırın, düzenlemek için tekrar dokunun";
 "调整大小" = "Boyutu değiştir";
 "原生触控" = "Yerel dokunma";
+"点击输入框自动弹出键盘" = "Metin alanına dokununca klavyeyi göster";
 "显示" = "Göster";
 "隐藏" = "Gizle";
 "会话设置" = "Oturum ayarları";
@@ -522,3 +525,12 @@
 "映射方案" = "Tuş düzeni";
 "快捷键习惯" = "Alışılmış kısayollar";
 "物理位置" = "Fiziksel konum";
+"远程开机" = "Uzaktan aç";
+"唤醒代理 ID（留空则本地发送）" = "Aracı kimliği (yerel için boş bırakın)";
+"正在发送唤醒请求…" = "İstek gönderiliyor…";
+"已发送唤醒包，等待设备上线…" = "Paket gönderildi. Cihaz bekleniyor…";
+"无法发送，请检查网卡和所在子网。" = "Gönderilemedi. Bağdaştırıcı ve alt ağı kontrol edin.";
+"代理不可用，请检查授权和服务端版本。" = "Aracı kullanılamıyor. Yetkileri ve sunucu sürümünü kontrol edin.";
+"等待超时，请检查电源和网络唤醒设置。" = "Zaman aşımı. Gücü ve WoL ayarlarını kontrol edin.";
+"请检查 MAC、IPv4 和设备 ID。" = "MAC, IPv4 ve cihaz kimliklerini kontrol edin.";
+"在 iOS 上发送唤醒包需要允许访问本地网络，且应用签名须具备组播权限。" = "iOS’ta yerel uyandırma için yerel ağ erişimi ve çok noktaya yayın yetkisiyle imzalanmış bir uygulama gerekir.";

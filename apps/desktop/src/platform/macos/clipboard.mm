@@ -111,6 +111,12 @@ std::optional<ClipboardImage> Clipboard::GetImage(uint64_t& sequence,
   @autoreleasepool {
     NSPasteboard* board = NSPasteboard.generalPasteboard;
     if (sequence != uint64_t(board.changeCount)) return std::nullopt;
+    // Finder can attach an icon-sized TIFF to a file copy. Keep the original
+    // file, but still prefer pixels for screenshot tools that attach a file URL.
+    if (!files.empty() && [board.types containsObject:@"com.apple.finder.noderef"]) {
+      if (sequence != uint64_t(board.changeCount)) return std::nullopt;
+      return ClipboardImage{};
+    }
     NSString* type = [board availableTypeFromArray:@[NSPasteboardTypePNG, NSPasteboardTypeTIFF]];
     if (!type) return ClipboardImage{};
     // A document may include a bitmap preview. File copies already take
@@ -136,7 +142,8 @@ std::optional<ClipboardImage> Clipboard::GetImage(uint64_t& sequence,
   }
 }
 
-bool Clipboard::SetFiles(const std::vector<std::string>& paths) {
+bool Clipboard::SetFiles(const std::vector<std::string>& paths, uint64_t expected_change,
+                         uint64_t& written_change) {
   @autoreleasepool {
     if (paths.empty()) return false;
     NSMutableArray* urls = [NSMutableArray arrayWithCapacity:paths.size()];
@@ -146,8 +153,11 @@ bool Clipboard::SetFiles(const std::vector<std::string>& paths) {
       [urls addObject:[NSURL fileURLWithPath:value]];
     }
     NSPasteboard* pasteboard = [NSPasteboard generalPasteboard];
+    if (pasteboard.changeCount != expected_change) return false;
     [pasteboard clearContents];
-    return [pasteboard writeObjects:urls] == YES;
+    if (![pasteboard writeObjects:urls]) return false;
+    written_change = pasteboard.changeCount;
+    return true;
   }
 }
 

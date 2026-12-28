@@ -20,7 +20,7 @@ final class BackgroundSession implements NativeSession.Listener {
     RemoteVideoSettings videoSettings;
     RemoteDisplayResolutions displayResolutions=new RemoteDisplayResolutions();
     int signalState, selectedDisplay, width, height;
-    boolean muted, remoteServiceAvailable, background, ended;
+    boolean remoteServiceAvailable, background, ended;
 
     BackgroundSession(Context context, NativeSession session, String host, int port, String remote) {
         this.context = context.getApplicationContext();
@@ -34,7 +34,7 @@ final class BackgroundSession implements NativeSession.Listener {
         // With no visible window, release rendering buffers and stop remote
         // audio. The RTC/control connection and file transfers remain alive.
         if (value) session.surface(null);
-        session.control(2, value || muted ? 0 : 1);
+        session.control(2, value || session.isMuted() ? 0 : 1);
         RemoteSessionService.refresh(this);
     }
     void finish(String reason) {
@@ -63,15 +63,16 @@ final class BackgroundSession implements NativeSession.Listener {
     }
     @Override public void data(JSONObject message) {
         if (view != null) { view.data(message); return; }
-        RemoteDisplayResolutions.Display confirmed=displayResolutions.receive(message);
-        if(confirmed!=null)session.rememberDisplayResolution(confirmed);
+        session.receiveDisplayResolutions(displayResolutions, message);
         if (message.optInt("type", -1) == 12 && videoSettings != null) videoSettings.receive(message);
         if (message.optInt("type", -1) == 5) {
             JSONObject service = message.optJSONObject("service_status");
             remoteServiceAvailable = service != null && service.optBoolean("available", false);
+            displayResolutions.desktopAvailable = session.privacyScreen.isUserDesktop();
         }
         JSONObject info = message.optJSONObject("host_info");
         if (info != null) {
+            selectedDisplay = session.selectedDisplay;
             platform = info.optString("platform", "");
             JSONArray values = info.optJSONArray("displays"); if (values != null) displays = values;
             if (videoSettings != null) videoSettings.setSupported(info.optBoolean("supports_video_settings", false), info.optBoolean("supports_high_frame_rate", false));

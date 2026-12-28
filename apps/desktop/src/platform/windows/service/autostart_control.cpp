@@ -12,7 +12,7 @@
 #include "platform/single_instance.h"
 #include "platform/windows/autostart_task.h"
 #include "platform/windows/executable_path.h"
-#include "platform/windows/virtual_display/usbmmidd_virtual_display.h"
+#include "platform/windows/virtual_display/vdd_display.h"
 #include "rd_log.h"
 #include "service_host.h"
 #include "shared_identity.h"
@@ -163,7 +163,7 @@ bool ApplyServiceAutostart(StartupChange change, std::string& error,
     error = "Could not stop the old service to configure shared identity";
     return false;
   }
-  ResolveVirtualDisplayMode();  // Persist the console mode while enabling boot startup.
+  ResolveVirtualDisplaySettings();  // Persist console size and scale for boot startup.
   const bool update_service = !current || start_type != SERVICE_AUTO_START;
   bool preference_attempted = false;
   const auto finish_setup = [&] {

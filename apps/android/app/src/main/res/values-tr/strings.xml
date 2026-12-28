@@ -5,10 +5,12 @@
     <string name="text_484092c739e4a3f9" formatted="false">"Sistem varsayılanı"</string>
     <string name="text_300cb577254eaa90" formatted="false">"Açık"</string>
     <string name="text_29edc1452effafa6" formatted="false">"Koyu"</string>
+    <string name="text_2613ef239f44ce59" formatted="false">"Kamera çentiği alanını kullan"</string>
     <string name="text_001b6984b9c4a055" formatted="false">"Uygulama değiştirirken resim içinde resmi başlat"</string>
     <string name="text_6d6d42a095b85441" formatted="false">"Fiziksel tuşları yeniden eşleme"</string>
     <string name="text_176b1211c8266faa" formatted="false">"Sağ Ctrl tuşunu uzaktaki Win olarak kullan"</string>
     <string name="text_24e36f654faffb9c" formatted="false">"Alt+Caps Lock tuşlarını uzaktaki Alt+Tab olarak kullan"</string>
+    <string name="text_50d535f74dfbb0a6" formatted="false">"Fare Geri tuşunu uzak sağ tık olarak kullan"</string>
     <string name="text_b0fe210aea1da5ec" formatted="false">"Yalnızca ön planda uzaktan denetim sırasında uygulamaya ulaşan fiziksel tuşlar eşlenir. Sisteme ayrılmış tuşlar yakalanmaz. Yerel Caps Lock durumu yine de değişebilir."</string>
     <string name="text_58b6df1059088699" formatted="false">" · Tamamlandı"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" aktarımı başarısız oldu"</string>
@@ -58,7 +60,7 @@
     <string name="text_33e7584cd5c252d7" formatted="false">"Duyuruları yenile"</string>
     <string name="text_8c10e2c1728ddf8e" formatted="false">"Pano"</string>
     <string name="text_942ec7468150ec6c" formatted="false">"Pano metnini iki yönde otomatik eşitle"</string>
-    <string name="text_90d6c18906df36df" formatted="false">"Yalnızca bu oturumda geçerlidir. Uygulamaya döndüğünüzde yeni kopyalanan metin uzak bilgisayara gönderilir. Orada kopyalanan metin yerel panonun içeriğini değiştirir."</string>
+    <string name="text_1c05562d6aaf79e2" formatted="false">"Varsayılan olarak açıktır. Uygulamaya döndüğünüzde yeni kopyalanan metin uzak bilgisayara gönderilir. Orada kopyalanan metin yerel panonun içeriğini değiştirir."</string>
     <string name="text_517405bc78cc0f2f" formatted="false">"Panoda metin yok"</string>
     <string name="text_4927a53bcc886afb" formatted="false">"Yükleniyor…"</string>
     <string name="text_af90a08fec8ee28d" formatted="false">"Daha fazla yükle"</string>
@@ -79,7 +81,7 @@
     <string name="text_d96a21463557171d" formatted="false">"Arka plan bağlantısı başlatılamadı. Uygulamayı ön planda tutup yeniden bağlanın"</string>
     <string name="text_952f7300de0a7bd9" formatted="false">"Arka plan bağlantısı sona erdi. Yeniden bağlanın"</string>
     <string name="text_da904f715e1cff87" formatted="false">"Arka plan bağlantı hizmeti durdu. Yeniden bağlanın"</string>
-    <string name="text_0812359e18082071" formatted="false">"Sonraki bağlantılarda yeni önizlemeler kaydedilmeye devam eder."</string>
+    <string name="text_0812359e18082071" formatted="false">" Sonraki bağlantılarda yeni önizlemeler kaydedilmeye devam eder."</string>
     <string name="text_b9086662b1df1f20" formatted="false">"Çevrimiçi"</string>
     <string name="text_39f2f444a042643e" formatted="false">"Protokol ve yol eklemeden ana bilgisayar adını veya IPv4 adresini girin"</string>
     <string name="text_473400815c0f687d" formatted="false">"Ses"</string>
@@ -341,8 +343,10 @@
     <string name="text_ba9a792d063a8c86" formatted="false">", parola kayıtlı"</string>
     <string name="text_f4c1f9d7896760a7" formatted="false">", alınan "</string>
     <string name="text_42237b5ec70c26f3" formatted="false">", tekrar denemek için dokunun"</string>
+    <string name="text_921c2bb28de554c2" formatted="false">"Bu ekrana sığdır"</string>
     <string name="text_59c9dca5568a6cd3" formatted="false">"Uzak ekran çözünürlüğü"</string>
     <string name="text_36e0073276c0e39f" formatted="false">"Cihaz desteklemiyor"</string>
+    <string name="text_5bea496f18071b39" formatted="false">"Ekran boyutu ayarlanıyor"</string>
     <string name="text_7b3440ad0f81b811" formatted="false">"Bilgisayarın onayı bekleniyor…"</string>
     <string name="text_728ea431051d269e" formatted="false">"Eşleştirme bilgilerini denetlenen cihazın güvenilen cihazlar listesine ekleyin ve parmak izini doğrulayın."</string>
     <string name="text_56a998ff5c730e20" formatted="false">"Bu cihazın eşleştirme bilgileri"</string>
@@ -469,6 +473,7 @@
     <string name="text_ad676972388dd903" formatted="false">"Seçmek için dokunun, iki parmakla boyutlandırın, düzenlemek için tekrar dokunun"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"Boyutu değiştir"</string>
     <string name="text_755651185711f539" formatted="false">"Yerel dokunma"</string>
+    <string name="text_17995f1b5a0ccc59" formatted="false">"Metin alanına dokununca klavyeyi göster"</string>
     <string name="text_4e1449e7d5e50593" formatted="false">"Göster"</string>
     <string name="text_145219e726b87790" formatted="false">"Gizle"</string>
     <string name="text_f803a49c79d910de" formatted="false">"Denetim modu"</string>
@@ -554,4 +559,12 @@
     <string name="text_c25686ae83767293" formatted="false">"Güncelleme paketi doğrulanamadı. Elle yüklemek için resmî siteden indirin."</string>
     <string name="text_64cd6fc7a7333370" formatted="false">"CrossDesk’in bilinmeyen uygulamaları yüklemesine izin verin, ardından dönüp tekrar deneyin."</string>
     <string name="text_d1e5056462f19dab" formatted="false">"Güncelleme tamamlanmadı. Tekrar deneyebilir veya elle kurabilirsiniz."</string>
+    <string name="text_5e57c58892b37c70" formatted="false">"Uzaktan aç"</string>
+    <string name="text_7d878a6fc612d77a" formatted="false">"Aracı kimliği (yerel için boş bırakın)"</string>
+    <string name="text_17838e237721df39" formatted="false">"İstek gönderiliyor…"</string>
+    <string name="text_9bc3c1143dd852ec" formatted="false">"Paket gönderildi. Cihaz bekleniyor…"</string>
+    <string name="text_77a4d15fc89ecd6b" formatted="false">"Gönderilemedi. Bağdaştırıcı ve alt ağı kontrol edin."</string>
+    <string name="text_be900ccc5305eefc" formatted="false">"Aracı kullanılamıyor. Yetkileri ve sunucu sürümünü kontrol edin."</string>
+    <string name="text_3b998d095d2dcfc7" formatted="false">"Zaman aşımı. Gücü ve WoL ayarlarını kontrol edin."</string>
+    <string name="text_583d7fd572a7b5b3" formatted="false">"MAC, IPv4 ve cihaz kimliklerini kontrol edin."</string>
 </resources>

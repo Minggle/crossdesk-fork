@@ -83,7 +83,7 @@ struct PeerState {
   MiniRtcPeerPtr *peer_reserved_ = nullptr;
   std::string video_primary_label_ = "primary_display";
   std::string video_secondary_label_ = "secondary_display";
-  std::string audio_label_ = "audio";
+  std::string audio_label_ = kHostAudioStream;
   std::string data_label_ = kDataStream;
   std::string mouse_label_ = kMouseStream;
   std::string keyboard_label_ = kKeyboardStream;
@@ -116,7 +116,6 @@ struct PlatformIntegrationState {
   bool local_service_status_received_ = false;
   std::atomic<bool> local_service_available_{false};
   std::string local_interactive_stage_;
-  uint32_t last_local_secure_input_block_log_tick_ = 0;
   uint32_t last_windows_service_status_tick_ = 0;
   uint32_t optimistic_windows_secure_desktop_until_tick_ = 0;
 #if CROSSDESK_PORTABLE
@@ -240,6 +239,7 @@ struct ConnectionState {
     }
   };
   std::unordered_map<std::string, ControllerDisplays> controller_displays_;
+  std::unordered_set<std::string> file_controllers_;  // Guarded by connection_status_mutex_.
   std::unordered_set<std::string> cursor_image_controllers_;
   struct ControllerHost {
     std::string name;

@@ -7,15 +7,18 @@
 #ifndef _PRIVACY_BACKEND_H_
 #define _PRIVACY_BACKEND_H_
 
+#include <atomic>
 #include <memory>
 #include <string>
+
+#include "../platform/common/input/local_shortcuts.h"
 
 namespace crossdesk {
 
 struct PrivacyScreenText {
   std::string unlock_hint = "To turn off the privacy screen, press";
   std::string locked_hint = "Privacy screen is on. Local unlocking is disabled.";
-  bool allow_local_unlock = true;
+  int unlock_shortcut = shortcuts::kDefaultPrivacyUnlock;  // Zero disables local unlock.
   bool black_screen = false;
   bool display_off = false;  // Selected when starting privacy; held until recovery.
 };
@@ -34,6 +37,9 @@ struct PrivacyHealth {
   bool emergency_exit = false;
   bool ready = true;
   bool verification_pending = false;  // Report uncertainty while keeping an active cover.
+  // Only for a continuously isolated output whose capture owner has already
+  // confirmed a fresh frame and the requested desktop dimensions.
+  bool reusing_captured_output = false;
 };
 
 // Lifecycle, message pumping and native resource operations run on the
@@ -60,7 +66,14 @@ class PrivacyBackend {
 };
 
 #ifdef _WIN32
-std::unique_ptr<PrivacyBackend> CreateWindowsPrivacyBackend();
+// The privacy worker owns input protection. The capture thread owns the
+// resizable desktop and decides whether the guard can be shared.
+struct WindowsPrivacyDisplay {
+  enum class State { idle, requested, shared, standalone, releasing };
+  std::atomic<State> state{State::idle};
+};
+std::unique_ptr<PrivacyBackend> CreateWindowsPrivacyBackend(WindowsPrivacyDisplay* display = nullptr);
+bool IsWindowsPrivacyShortcutAvailable(int chord);
 bool IsWindowsPrivacyDesktopAvailable(bool display_off = false, bool* locked = nullptr);
 #endif
 #ifdef __APPLE__
@@ -69,7 +82,8 @@ std::unique_ptr<PrivacyBackend> CreateMacPrivacyBackend();
 void FlushMacPrivacyTasks();
 #endif
 #if defined(__linux__) && !defined(__OHOS__)
-std::unique_ptr<PrivacyBackend> CreateLinuxPrivacyBackend();
+struct LinuxPrivacyDisplay;
+std::unique_ptr<PrivacyBackend> CreateLinuxPrivacyBackend(LinuxPrivacyDisplay& display);
 #endif
 
 }  // namespace crossdesk

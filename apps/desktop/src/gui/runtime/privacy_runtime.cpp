@@ -60,6 +60,7 @@ void GuiRuntime::ApplyPrivacyAdmission(bool automatic_enable) {
 
 #ifdef _WIN32
 bool GuiRuntime::WaitingForPrivacyDisplay() {
+  if (virtual_follow_.Transitioning()) return true;
   if (unattended_host_) {
     if (!local_gui_ready_) return false;
     // The frontend owns the guard. Allow its mirrored admission to catch up
@@ -112,7 +113,8 @@ void GuiRuntime::SyncPrivacyScreenSettings() {
   const auto mode = config_center_->GetPrivacyScreenMode();
   privacy_.SetText({localization::privacy_screen_unlock_hint[language],
                     localization::privacy_screen_locked_hint[language],
-                    config_center_->IsPrivacyLocalUnlockAllowed(),
+                    config_center_->IsPrivacyLocalUnlockAllowed()
+                        ? config_center_->LocalShortcuts()[shortcuts::PrivacyUnlock] : 0,
                     mode == PrivacyScreenMode::black,
                     mode == PrivacyScreenMode::display_off});
 }

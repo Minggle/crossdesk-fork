@@ -3,8 +3,10 @@
 #include "privacy_cover_view.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <vector>
+
+#include "privacy_backend.h"
 
 namespace {
 NSImage* LoadPrivacyLogo() {
@@ -51,8 +53,8 @@ CGFloat TextHeight(NSAttributedString* text, CGFloat width) {
                                     options:kTextOptions].size.height);
 }
 
-void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
-                            CGFloat brand_top) {
+void DrawUnlockInstructions(NSString* value, NSString* shortcut, NSSize size,
+                            CGFloat scale, CGFloat brand_top) {
   NSColor* foreground = [NSColor colorWithSRGBRed:229.0 / 255 green:233.0 / 255
                                            blue:240.0 / 255 alpha:1];
   NSColor* muted = [NSColor colorWithSRGBRed:166.0 / 255 green:174.0 / 255
@@ -64,9 +66,9 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
   const CGFloat hint_height = TextHeight(hint, text_width);
   const CGFloat key_height = 44 * scale, key_gap = 28 * scale;
   const CGFloat line_gap = 16 * scale;
-  NSArray<NSString*>* keys = @[@"Control", @"Option", @"Shift", @"Esc"];
+  NSArray<NSString*>* keys = [shortcut componentsSeparatedByString:@"+"];
   NSMutableArray<NSAttributedString*>* labels = [NSMutableArray array];
-  std::array<CGFloat, 4> widths{};
+  std::vector<CGFloat> widths(keys.count);
   CGFloat row_width = key_gap * (keys.count - 1);
   for (NSUInteger i = 0; i < keys.count; ++i) {
     NSAttributedString* label = Text(keys[i], 16 * scale, NSFontWeightSemibold, foreground);
@@ -108,7 +110,7 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
 @interface CrossDeskPrivacyCoverView : NSView
 @property(nonatomic, strong) NSImage* logo;
 @property(nonatomic, copy) NSString* unlockHint;
-@property(nonatomic) BOOL allowLocalUnlock;
+@property(nonatomic, copy) NSString* unlockShortcut;
 @property(nonatomic) BOOL blackScreen;
 @end
 
@@ -140,30 +142,28 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
   [brand drawWithRect:NSMakeRect(text_left, brand_bottom - brand_text_height,
                                 brand_text_width, brand_text_height)
              options:kTextOptions];
-  if (!self.allowLocalUnlock) return;
-  DrawUnlockInstructions(self.unlockHint, self.bounds.size, scale,
+  if (!self.unlockShortcut.length) return;
+  DrawUnlockInstructions(self.unlockHint, self.unlockShortcut, self.bounds.size, scale,
                          brand_bottom - std::max(logo_size, brand_text_height));
 }
 @end
 
 namespace crossdesk {
-bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_unlock,
-                               bool black_screen) {
+bool UpdateMacPrivacyCoverView(NSView* view, const PrivacyScreenText& text) {
   auto* cover = static_cast<CrossDeskPrivacyCoverView*>(view);
-  if (!black_screen && !cover.logo) {
+  if (!text.black_screen && !cover.logo) {
     cover.logo = LoadPrivacyLogo();
     if (!cover.logo) return false;
   }
-  cover.unlockHint = hint ?: @"To turn off the privacy screen, press";
-  cover.allowLocalUnlock = allow_local_unlock;
-  cover.blackScreen = black_screen;
+  cover.unlockHint = [NSString stringWithUTF8String:text.unlock_hint.c_str()];
+  cover.unlockShortcut = [NSString stringWithUTF8String:shortcuts::Label(text.unlock_shortcut).c_str()];
+  cover.blackScreen = text.black_screen;
   cover.needsDisplay = YES;
   return true;
 }
-NSView* CreateMacPrivacyCoverView(NSRect frame, NSString* unlock_hint, bool allow_local_unlock,
-                                  bool black_screen) {
+NSView* CreateMacPrivacyCoverView(NSRect frame, const PrivacyScreenText& text) {
   auto* view = [[CrossDeskPrivacyCoverView alloc] initWithFrame:frame];
-  if (!UpdateMacPrivacyCoverView(view, unlock_hint, allow_local_unlock, black_screen)) return nil;
+  if (!UpdateMacPrivacyCoverView(view, text)) return nil;
   view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   return view;
 }

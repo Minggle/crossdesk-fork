@@ -1,6 +1,6 @@
 import { image } from '@kit.ImageKit';
 import { accessibility } from '@kit.AccessibilityKit';
-import { KeyCode, pointer } from '@kit.InputKit';
+import { KeyCode, pointer, inputDevice } from '@kit.InputKit';
 import { RemoteShortcut, RemoteShortcuts } from './RemoteShortcuts';
 import { RemoteShortcutPanel, RemoteShortcutManager } from './RemoteShortcutPanel';
 import { tr } from './Localization';
@@ -24,6 +24,7 @@ const middleHoldMs: number = 350;
 // The arrow paints 21.5 of the SVG viewBox's 48 units.
 const cursorGlyphSize: number = 15 * 48 / 21.5;
 const orbSize: number = 54;
+const orbMargin: number = 8;
 const orbDragThreshold: number = 10;
 const deleteTrackingSlop: number = 8;
 const editGameControlsId: number = 14;
@@ -49,12 +50,12 @@ export struct MobileRemoteView {
   @State private cursorPixelSize: number = 1;
   @State private cursorX: number = 0;
   @State private cursorY: number = 0;
-  @State private orbDockedLeft: boolean = false;
-  @State private orbDragX: number | undefined = undefined;
-  @State private orbY: number = 17;
+  @State private orbDrag: TouchPoint | undefined = undefined;
   @State private orbIdle: boolean = false;
   @State @Watch('updateOrbIdleTimer') private menu: string = '';
   @State private menuHeight: number = 390;
+  @State private scalePreview: number = -1;
+  private scaleTarget: string = '';
   @State private warningHeight: number = 48;
   @State private showViewOnlyNotice: boolean = false;
   private viewOnlyNoticeTimer: number = -1;
@@ -78,6 +79,9 @@ export struct MobileRemoteView {
   @State private shift: boolean = false;
   @State private modifiers: number[] = [];
   @State private systemKeyboard: boolean = false;
+  private hardwareKeyboard: boolean = false;
+  private deviceRevision: number = 0;
+  private devicesChanged: () => void = () => { this.refreshHardwareKeyboard(); };
   @State private gameActive: boolean = false;
   @State private editingGameControls: boolean = false;
   @State private gameReset: number = 0;
@@ -135,7 +139,21 @@ export struct MobileRemoteView {
       !this.state.viewOnly && !this.state.gameMode && !this.state.modal && !this.menu && !this.shortcutManager);
   }
 
+  private async refreshHardwareKeyboard(): Promise<void> {
+    const revision = ++this.deviceRevision;
+    try {
+      const ids = await inputDevice.getDeviceList();
+      if (revision !== this.deviceRevision) return;
+      this.hardwareKeyboard = ids.some((id: number) => {
+        try {
+          return inputDevice.getKeyboardTypeSync(id) === inputDevice.KeyboardType.ALPHABETIC_KEYBOARD &&
+            !inputDevice.getDeviceInfoSync(id).isVirtual;
+        } catch { return false; }
+      });
+    } catch { /* Keyboard enumeration is optional. */ }
+  }
   private keyboardVisibilityChanged(): void {
+    this.controller?.cancelTextFocus();
     this.stopDeleteRepeat();
     if (!this.keyboard) { this.layoutKeyboard.hide(); this.systemKeyboard = false; this.modifiers = []; this.shift = false; }
   }
@@ -166,6 +184,16 @@ export struct MobileRemoteView {
     }
     if (this.controller) {
       this.controller.releaseInput = () => this.release();
+      this.controller.canShowKeyboard = () => !this.keyboard && !this.hardwareKeyboard && !this.menu &&
+        !this.shortcutManager && !this.gameActive;
+      this.controller.showKeyboardForTextField = () => {
+        this.keyboard = true;
+        this.selectKeyboard(true);
+      };
+      if (this.state.autoKeyboard) {
+        this.refreshHardwareKeyboard();
+        try { inputDevice.on('change', this.devicesChanged); } catch {}
+      }
       this.controller.dismissSessionPanel = () => this.dismissPanelOnBack();
       this.shortcutStore = new RemoteShortcuts(this.controller.store);
     }
@@ -186,6 +214,13 @@ export struct MobileRemoteView {
     else if (this.keyboard) { this.keyboard = false; this.modifiers = []; }
   }
   aboutToDisappear(): void {
+    this.deviceRevision++;
+    try { inputDevice.off('change', this.devicesChanged); } catch {}
+    if (this.controller) {
+      this.controller.cancelTextFocus();
+      this.controller.canShowKeyboard = () => false;
+      this.controller.showKeyboardForTextField = () => {};
+    }
     clearTimeout(this.viewOnlyNoticeTimer);
     this.surfaceFocused = false; this.updateKeyboardFocus();
     this.hideSystemPointer(false);
@@ -448,7 +483,16 @@ export struct MobileRemoteView {
       this.mouse.physicalButton(button, event.action === MouseAction.Press);
   }
   private orbX(): number {
-    return this.orbDragX ?? (this.orbDockedLeft ? 0 : Math.max(0, this.viewWidth - orbSize));
+    const right = Math.max(0, this.viewWidth - orbSize);
+    return this.orbDrag ? clamp(this.orbDrag.x, 0, right) : (this.state.orbDockedLeft ? 0 : right);
+  }
+  private orbTravel(): number {
+    return Math.max(0, this.viewHeight - orbSize - 2 * orbMargin);
+  }
+  private orbY(): number {
+    const travel = this.orbTravel(), fraction = this.state.orbVerticalFraction;
+    const top = fraction < 0 ? 17 : orbMargin + fraction * travel;
+    return clamp(this.orbDrag?.y ?? top, orbMargin, orbMargin + travel);
   }
   private setOrbIdle(idle: boolean): void {
     if (this.orbIdle !== idle) {
@@ -464,11 +508,12 @@ export struct MobileRemoteView {
       this.setOrbIdle(false);
     }
   }
-  private finishOrbTouch(): void {
-    if (this.orbDragX !== undefined) {
-      this.orbDockedLeft = this.orbDragX + orbSize / 2 < this.viewWidth / 2;
-      this.orbDragX = undefined;
+  private finishOrbTouch(released: boolean = false): void {
+    if (released && this.orbDrag && this.orbTravel() > 0) {
+      this.controller?.setOrbPlacement(this.orbX() + orbSize / 2 < this.viewWidth / 2,
+        (this.orbY() - orbMargin) / this.orbTravel());
     }
+    this.orbDrag = undefined;
     this.orbPointer = -1;
     this.updateOrbIdleTimer();
   }
@@ -480,20 +525,19 @@ export struct MobileRemoteView {
     if (event.type === TouchType.Down && this.orbPointer < 0) {
       this.release(); this.orbPointer = p.id; this.updateOrbIdleTimer();
       this.orbStartX = p.screenX; this.orbStartY = p.screenY;
-      this.originX = this.orbX(); this.originY = this.orbY;
+      this.originX = this.orbX(); this.originY = this.orbY();
       return;
     }
     if (p.id !== this.orbPointer) return;
     if (event.type !== TouchType.Move && event.type !== TouchType.Up) return;
     const dx = p.screenX - this.orbStartX, dy = p.screenY - this.orbStartY;
-    if (this.orbDragX !== undefined || Math.hypot(dx, dy) >= orbDragThreshold) {
+    if (this.orbDrag || Math.hypot(dx, dy) >= orbDragThreshold) {
       this.menu = '';
-      this.orbDragX = clamp(this.originX + dx, 0, this.viewWidth - orbSize);
-      this.orbY = clamp(this.originY + dy, 8, this.viewHeight - orbSize - 8);
+      this.orbDrag = { x: this.originX + dx, y: this.originY + dy };
     }
     if (event.type === TouchType.Up) {
-      if (this.orbDragX === undefined) this.menu = this.menu ? '' : 'controls';
-      this.finishOrbTouch();
+      if (!this.orbDrag) this.menu = this.menu ? '' : 'controls';
+      this.finishOrbTouch(true);
     }
   }
   private cancelMiddleHold(): void {
@@ -617,14 +661,15 @@ export struct MobileRemoteView {
     return !this.gameActive && this.state.platform === 'macos' && this.state.swapMacCtrlCmd;
   }
   private controlSelected(index: number): boolean {
-    return index === 2 && this.gameActive && this.mouseVisible() || index === 11 && this.nativeTouch || index === 12 && this.state.viewOnly ||
+    return index === 2 && this.gameActive && this.mouseVisible() || index === 8 && this.state.clipboardSync ||
+      index === 11 && this.nativeTouch || index === 12 && this.state.viewOnly ||
       index === 13 && this.state.autoRotate || index === 15 && this.state.microphoneSharing ||
       index === pinPointerId && this.pointerPinned() || index === followPointerId && this.followsPointer() ||
       index === invertWheelId && this.state.invertWheel;
   }
   private columns(): number { return this.viewHeight < 400 && this.viewWidth >= 400 ? 4 : 3; }
   private menuWidth(): number { return Math.max(1, Math.min(this.viewWidth - 16, this.columns() === 4 ? 380 : Math.max(280, Math.min(340, this.viewWidth - 160)))); }
-  private menuX(): number { return clamp(this.orbDockedLeft ? this.orbX() + orbSize + 12 : this.orbX() - this.menuWidth() - 12, 8, this.viewWidth - this.menuWidth() - 8); }
+  private menuX(): number { return clamp(this.state.orbDockedLeft ? this.orbX() + orbSize + 12 : this.orbX() - this.menuWidth() - 12, 8, this.viewWidth - this.menuWidth() - 8); }
   private pointerPinned(): boolean { return !this.gameActive && this.state.fixedMousePointer; }
   private followsPointer(): boolean { return this.gameActive || this.state.mouseBarFollowsPointer; }
   private mouseVisible(): boolean { return this.gameActive ? this.state.gameMouseVisible : this.state.virtualMouseVisible; }
@@ -658,7 +703,7 @@ export struct MobileRemoteView {
     const lowest = this.viewHeight - this.warningHeight - gap;
     const videoBottom = this.videoTop + this.videoHeight * (1 + this.zoom) / 2;
     let y = this.state.hasFrame ? Math.min(videoBottom + gap, lowest) : lowest;
-    const obstacles: WarningObstacle[] = [{ x: this.orbX(), y: this.orbY, width: orbSize, height: orbSize }];
+    const obstacles: WarningObstacle[] = [{ x: this.orbX(), y: this.orbY(), width: orbSize, height: orbSize }];
     if (this.keyboard) {
       const kb = this.keyboardPosition();
       obstacles.push({ x: kb.x, y: kb.y, width: this.keyboardWidth(), height: this.keyboardHeight });
@@ -770,12 +815,29 @@ export struct MobileRemoteView {
     else this.controller?.text(this.shift ? value.toUpperCase() : value);
     this.shift = false;
   }
+  private scaleIndex(): number {
+    return this.scalePreview >= 0 && this.scaleTarget === this.state.scaleOutput ?
+      this.scalePreview : this.state.scaleIndex;
+  }
+  private changeScale(value: number, mode: SliderChangeMode): void {
+    const index = Math.round(value);
+    if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Click) this.scaleTarget = this.state.scaleOutput;
+    if (mode === SliderChangeMode.Moving || mode === SliderChangeMode.Begin) {
+      this.scalePreview = index;
+      return;
+    }
+    this.scalePreview = -1;
+    if (this.scaleTarget === this.state.scaleOutput && index >= 0 && index < this.state.scaleOptions.length)
+      this.controller?.updateDisplayScale(this.state.scaleOptions[index], this.scaleTarget);
+    this.scaleTarget = '';
+  }
   @Builder
   ResolutionMenu(modes: ResolutionMode[], displayId: number, displayKey: string) {
     Menu() {
       ForEach(modes, (mode: ResolutionMode) => {
         MenuItem({ content: resolutionLabel(mode) })
-          .onClick(() => this.controller?.updateResolution(mode, displayId, displayKey))
+          .selected(resolutionLabel(mode) === this.state.resolutionCurrent)
+          .onClick(() => this.controller?.updateResolution(displayId, displayKey, false, mode))
       }, (mode: ResolutionMode) => resolutionLabel(mode))
     }
   }
@@ -834,7 +896,7 @@ export struct MobileRemoteView {
     }.padding(12).width(this.menuWidth()).backgroundColor(this.theme.surface).borderRadius(18)
       .border({ width: 0.5, color: this.theme.line }).shadow({ radius: 24, color: '#33000000', offsetY: 6 })
       .onAreaChange((_old: Area, next: Area) => this.menuHeight = Number(next.height))
-      .position({ x: this.menuX(), y: clamp(this.orbY, 8, Math.max(8, this.viewHeight - this.menuHeight - 8)) })
+      .position({ x: this.menuX(), y: clamp(this.orbY(), 8, Math.max(8, this.viewHeight - this.menuHeight - 8)) })
   }
   @Builder
   FileAction(title: string, icon: string, color: string, action: () => void) {
@@ -890,12 +952,42 @@ export struct MobileRemoteView {
             }
             TransferPanel({ transfers: this.state.transfers, controller: this.controller, details: true, canSend: this.state.ready && !this.state.viewOnly })
           } else if (this.menu === 'video') {
-            Text(tr("被控端分辨率")).fontSize(12).width('100%')
-            Button(`${this.state.resolutionCurrent} ▾`, { type: ButtonType.Normal })
-              .fontSize(13).fontColor(this.theme.ink).backgroundColor(this.theme.toolbarButton).borderRadius(7)
-              .width('100%').height(34).enabled(this.state.resolutionEnabled)
-              .bindMenu(this.ResolutionMenu(this.state.resolutionModes, this.state.selectedDisplay, this.state.resolutionKey))
-            if (this.state.resolutionFeedback) { Text(this.state.resolutionFeedback).fontSize(12).fontColor(this.theme.secondary).width('100%') }
+            Column({ space: 4 }) {
+              Text(tr("被控端分辨率")).fontSize(12).width('100%')
+              Button(`${this.state.resolutionCurrent} ▾`, { type: ButtonType.Normal })
+                .fontSize(13).fontColor(this.theme.ink).backgroundColor(this.theme.toolbarButton).borderRadius(7)
+                .width('100%').height(34).enabled(this.state.resolutionEnabled)
+                .bindMenu(this.ResolutionMenu(this.state.resolutionModes, this.state.selectedDisplay, this.state.resolutionKey))
+              if (this.state.resolutionModes.length > 0) {
+                Row({ space: 8 }) {
+                  Text(tr("跟随本机屏幕")).fontSize(13).fontColor(this.theme.ink).layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.state.resolutionFollowing })
+                    .selectedColor(this.theme.switchFill).enabled(this.state.resolutionEnabled)
+                    .accessibilityText(tr("跟随本机屏幕"))
+                    .onChange((enabled: boolean) => {
+                      if (enabled !== this.state.resolutionFollowing) {
+                        this.controller?.updateResolution(this.state.selectedDisplay, this.state.resolutionKey, enabled);
+                      }
+                    })
+                }.width('100%').padding({ left: 12 }).constraintSize({ minHeight: 40 })
+              }
+            }.width('100%')
+            if (this.state.adjustingResolution && !this.state.viewOnly) {
+              this.ResolutionProgress()
+            }
+            if (this.state.scaleOptions.length > 1) {
+              Row({ space: 8 }) {
+                Text('DPI').fontSize(12).fontColor(this.theme.secondary)
+                Slider({ value: this.scaleIndex(), min: 0, max: this.state.scaleOptions.length - 1, step: 1 })
+                  .layoutWeight(1).enabled(this.state.scaleEnabled).selectedColor(this.theme.blue)
+                  .accessibilityText(`DPI ${this.state.scaleOptions[this.scaleIndex()]}%`)
+                  .onChange((value: number, mode: SliderChangeMode) => this.changeScale(value, mode))
+                Text(`${this.state.scaleOptions[this.scaleIndex()]}%`).fontSize(12).width(40).textAlign(TextAlign.End)
+              }.width('100%')
+            }
+            if (!this.state.adjustingResolution && this.state.resolutionFeedback) {
+              Text(this.state.resolutionFeedback).fontSize(12).fontColor(this.theme.secondary).width('100%')
+            }
             if (this.state.videoFailed) {
               Button(this.state.videoFeedback, { type: ButtonType.Normal }).fontSize(12).fontColor(this.theme.blue)
                 .backgroundColor(Color.Transparent).onClick(() => this.controller?.retryVideo())
@@ -1131,6 +1223,17 @@ export struct MobileRemoteView {
     .backgroundColor('#B0202024').borderRadius(14)
   }
   @Builder
+  ResolutionProgress() {
+    Row({ space: 10 }) {
+      LoadingProgress().width(16).height(16).color(this.theme.secondary).accessibilityLevel('no')
+      Text(tr("屏幕尺寸自适应调整中")).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.theme.ink)
+        .flexShrink(1)
+    }.padding({ left: 18, right: 18, top: 11, bottom: 11 }).constraintSize({ minHeight: 44, maxWidth: '100%' })
+      .backgroundColor(this.theme.dark ? '#E62C2C2E' : '#EDF9F9FB').borderRadius(22)
+      .border({ width: 0.5, color: this.theme.dark ? '#30FFFFFF' : '#80FFFFFF' })
+      .shadow({ radius: 10, color: '#24000000', offsetY: 3 }).hitTestBehavior(HitTestMode.None)
+  }
+  @Builder
   PrivacyWarning() {
     Row() {
       MobileIcon({ name: 'eye', iconExtent: 20, color: '#FFC56D' })
@@ -1149,7 +1252,7 @@ export struct MobileRemoteView {
         .width(this.videoWidth).height(this.videoHeight).position({ x: this.videoLeft, y: this.videoTop })
         .scale({ x: this.zoom, y: this.zoom }).onLoad(() => this.controller?.surface(this.surface.getXComponentSurfaceId(), this.surface))
         .onDestroy(() => this.controller?.surface('0'))
-      if (!this.state.hasFrame) {
+      if (!this.state.hasFrame && (!this.state.adjustingResolution || this.state.viewOnly)) {
         Column({ space: 12 }) {
           LoadingProgress().width(32).height(32).color(Color.White)
           Text(tr("等待远端画面…")).fontSize(14).fontColor(Color.White)
@@ -1209,6 +1312,12 @@ export struct MobileRemoteView {
         this.Cursor(false)
       }
       if (this.state.ready && this.state.privacyWarning) { this.PrivacyWarning() }
+      else if (this.state.ready && this.state.adjustingResolution && !this.state.viewOnly && !this.menu && !this.state.modal) {
+        Row() {
+          this.ResolutionProgress()
+        }.width('100%').padding({ left: 16, right: 16 }).justifyContent(FlexAlign.Center).position({ left: 0, top: 12 })
+          .hitTestBehavior(HitTestMode.None)
+      }
       if (this.showViewOnlyNotice) {
         Row() {
           Text(tr("当前处于仅观看模式")).fontSize(20).fontColor(Color.White).textAlign(TextAlign.Center)
@@ -1225,10 +1334,10 @@ export struct MobileRemoteView {
           Image($r('app.media.mobile_brand')).width(46).height(46).objectFit(ImageFit.Cover).borderRadius(23).draggable(false)
         }.width(orbSize).height(orbSize).backgroundColor(this.theme.orb).borderRadius(orbSize / 2)
           .shadow({ radius: 14, color: '#33000000', offsetY: 4 })
-          .translate({ x: this.orbIdle ? (this.orbDockedLeft ? -orbSize / 2 : orbSize / 2) : 0 })
+          .translate({ x: this.orbIdle ? (this.state.orbDockedLeft ? -orbSize / 2 : orbSize / 2) : 0 })
           .opacity(this.orbIdle ? 0.5 : 1)
       }.width(orbSize).height(orbSize).hitTestBehavior(HitTestMode.Block)
-        .position({ x: this.orbX(), y: this.orbY })
+        .position({ x: this.orbX(), y: this.orbY() })
         .accessibilityText(tr("远程控制菜单，拖动可移动")).accessibilityLevel('yes')
         .onHover((hovered: boolean) => { this.orbHovered = hovered; this.updateOrbIdleTimer(); })
         .onTouch((e: TouchEvent) => this.orbTouch(e))
@@ -1245,8 +1354,7 @@ export struct MobileRemoteView {
       .onAreaChange((_old: Area, next: Area) => {
         this.viewGlobal = { x: Number(next.globalPosition.x), y: Number(next.globalPosition.y) };
         this.release(); this.viewWidth = Number(next.width); this.viewHeight = Number(next.height); this.fit();
-        if (this.orbDragX !== undefined) this.orbDragX = clamp(this.orbDragX, 0, this.viewWidth - orbSize);
-        this.orbY = clamp(this.orbY, 8, this.viewHeight - orbSize - 8);
+        this.controller?.updateDisplayViewport(this.getUIContext().vp2px(this.viewWidth), this.getUIContext().vp2px(this.viewHeight));
       })
   }
 }

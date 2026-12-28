@@ -11,6 +11,8 @@ import { AnnouncementSpan, announcementSpans } from '../mobile/AnnouncementText'
 import { util } from '@kit.ArkTS';
 import { ColorMetrics, KeyboardAvoidMode, LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
 
+const SHOW_WAKE_ON_LAN: boolean = false;
+
 interface LicenseDocument { title: string; asset: string; sha256?: string; }
 interface LicenseComponent { id: string; name: string; license: string; version: string; sourceURL: string; documents: LicenseDocument[]; }
 interface LicenseCatalog { components: LicenseComponent[]; }
@@ -267,6 +269,30 @@ struct Mobile {
     }
   }
   @Builder
+  WakeEditor() {
+    Column({ space: 12 }) {
+      this.SheetHeader(tr("远程开机"), this.recentTitle() + ' · ' + this.recentId)
+      TextInput({ text: this.state.wakeMac, placeholder: 'MAC' })
+        .backgroundColor(this.theme.input).fontColor(this.theme.ink).enabled(!this.state.wakeBusy)
+        .onChange((value: string) => this.state.wakeMac = value)
+      TextInput({ text: this.state.wakeIp, placeholder: 'IPv4' })
+        .backgroundColor(this.theme.input).fontColor(this.theme.ink).enabled(!this.state.wakeBusy)
+        .onChange((value: string) => this.state.wakeIp = value)
+      if (!this.recentId.includes(':')) {
+        Text(tr("唤醒代理 ID（留空则本地发送）")).fontColor(this.theme.secondary).fontSize(14).width('100%')
+        TextInput({ text: this.state.wakeProxy, placeholder: 'ID' }).type(InputType.Number)
+          .backgroundColor(this.theme.input).fontColor(this.theme.ink).enabled(!this.state.wakeBusy)
+          .onChange((value: string) => this.state.wakeProxy = value)
+      }
+      if (this.state.wakeStatus) { Text(this.state.wakeStatus).fontSize(14).fontColor(this.theme.secondary) }
+      if (!this.state.wakeBusy) {
+        MobilePrimaryButton({ label: tr("远程开机"), action: () => this.controller?.wake('start') })
+        this.Action(tr("保存"), () => this.controller?.wake('save'))
+      }
+      this.Action(tr("取消"), () => this.dismissModal())
+    }.padding(20).width('100%')
+  }
+  @Builder
   RecentFilterMenu() {
     Menu() {
       MenuItem({ content: tr("全部设备") }).selectIcon(true).selected(this.state.recentFilter === undefined)
@@ -312,7 +338,7 @@ struct Mobile {
         }
         Row({ space: 4 }) {
           Text(device.id.includes(':') ? device.id : `ID ${device.id}`).fontSize(10).fontColor(this.theme.secondary).layoutWeight(1)
-          if (device.remember) { MobileIcon({ name: 'key', iconExtent: 11, color: this.theme.secondary }).accessibilityText(tr("已保存密码")) }
+          if (device.remember && !device.savedPasswordRejected) { MobileIcon({ name: 'key', iconExtent: 11, color: this.theme.secondary }).accessibilityText(tr("已保存密码")) }
           Text(device.id.includes(':') ? 'IP' : this.controller?.presence.online(device.id, this.controller?.now() ?? 0) ? tr("在线") : tr("离线")).fontSize(10)
             .fontColor(this.controller?.presence.online(device.id, this.controller?.now() ?? 0) ? this.theme.green : this.theme.secondary)
         }.width('100%')
@@ -421,6 +447,13 @@ struct Mobile {
     }.width('100%').constraintSize({ minHeight: 44 })
       .gesture(LongPressGesture().onAction(() => { if (help) this.controller?.toast(help); }))
   }
+  @Builder
+  ClipboardSettings() {
+    this.SettingsToggle(tr("双向自动同步文本剪贴板"), this.state.clipboardSync, '',
+      (value: boolean) => this.controller?.setClipboardSync(value))
+    Text(tr("默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。"))
+      .fontSize(13).fontColor(this.theme.secondary).width('100%')
+  }
   private profileLabel(device?: RecentDevice): string {
     if (!device) return tr("全局默认设置");
     const name = device.alias || device.name;
@@ -483,6 +516,14 @@ struct Mobile {
           (value: boolean) => this.controller?.setInvertWheel(value))
         this.SettingsToggle(tr("游戏模式"), this.state.gameMode, '', (value: boolean) => this.controller?.setGameMode(value))
         this.SettingsToggle(tr("原生触控"), this.state.nativeTouch, '', (value: boolean) => this.controller?.setNativeTouch(value))
+      }.padding(12).width('100%').backgroundColor(this.theme.surface).borderRadius(26).border({ width: 0.5, color: this.theme.line })
+      this.SectionTitle(tr("键盘"))
+      Column() {
+        this.SettingsToggle(tr("点击输入框自动弹出键盘"), this.state.autoKeyboard, '', (value: boolean) => this.controller?.setAutoKeyboard(value))
+      }.padding(12).width('100%').backgroundColor(this.theme.surface).borderRadius(26).border({ width: 0.5, color: this.theme.line })
+      this.SectionTitle(tr("剪贴板"))
+      Column() {
+        this.ClipboardSettings()
       }.padding(12).width('100%').backgroundColor(this.theme.surface).borderRadius(26).border({ width: 0.5, color: this.theme.line })
       Column() {
         this.SectionTitle(tr("光标贴边时画面行为"))
@@ -973,6 +1014,7 @@ struct Mobile {
     } else if (this.state.modal === 'clipboard') {
       Column({ space: 16 }) {
         this.SheetHeader(tr("剪贴板"))
+        this.ClipboardSettings()
         Text(tr("发送文本后，点击“粘贴到远端”使用。")).fontSize(13).fontColor(this.theme.secondary).width('100%')
         TextArea({ text: this.state.clipboardText, placeholder: tr("要发送到远端的文本") }).fontSize(15).height(120).borderRadius(12).barState(BarState.Off)
           .backgroundColor(this.theme.input).fontColor(this.theme.ink).placeholderColor(this.theme.secondary)
@@ -1008,6 +1050,7 @@ struct Mobile {
               if (index === this.state.selectedDisplay) { MobileIcon({ name: 'check', iconExtent: 20, color: this.theme.blue }) }
             }.padding(14).width('100%')
           }.width('100%').padding(0).backgroundColor(index === this.state.selectedDisplay ? this.theme.selectedDisplay : this.theme.background).borderRadius(12)
+            .enabled(!this.state.displayFixed && (this.controller?.canSelectDisplay(index) ?? false))
             .onClick(() => this.controller?.selectDisplay(index))
         })
       }.padding(20).width('100%')
@@ -1017,6 +1060,10 @@ struct Mobile {
       this.Rule()
       this.Action(tr("仅观看"), () => { this.dismissModal(); this.controller?.requestConnection(this.recentId, true); })
       this.Rule()
+      if (SHOW_WAKE_ON_LAN) {
+        this.Action(tr("远程开机"), () => this.controller?.openWake(this.recentDevice()))
+        this.Rule()
+      }
       this.Action(tr("修改名称"), () => this.editRecent(false))
       this.Rule()
       this.Action(tr("修改分组"), () => this.editRecent(true))
@@ -1030,6 +1077,8 @@ struct Mobile {
       this.Action(tr("删除记录"), () => this.state.modal = 'delete', true)
       this.Rule()
       this.Action(tr("取消"), () => this.dismissModal())
+    } else if (this.state.modal === 'wake') {
+      this.WakeEditor()
     } else if (this.state.modal === 'editConnection' || this.state.modal === 'editUnlock') {
       this.RecentPasswordEditor(this.state.modal === 'editUnlock')
     } else if (this.state.modal === 'disconnect') {

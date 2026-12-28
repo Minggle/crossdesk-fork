@@ -8,6 +8,9 @@
 
 #include <algorithm>
 #include <array>
+#include <vector>
+
+#include "../../../common/input/local_shortcuts.h"
 
 namespace crossdesk {
 namespace {
@@ -41,7 +44,7 @@ bool Select(HDC dc, HGDIOBJ object) {
 }  // namespace
 
 bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
-                      const wchar_t* unlock_hint, PrivacyCoverStyle style) {
+                      const wchar_t* unlock_hint, PrivacyCoverStyle style, int shortcut) {
   if (!FillRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH))))
     return false;
   const int width = rect.right - rect.left;
@@ -119,8 +122,12 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
   if (!DrawTextW(dc, brand.text, -1, &brand_bounds, brand_flags)) return false;
   if (!allow_local_unlock) return true;
 
-  constexpr std::array<const wchar_t*, 4> keys{L"Ctrl", L"Alt", L"Shift", L"F12"};
-  std::array<int, keys.size()> key_widths{};
+  std::vector<std::wstring> keys(1);
+  for (char c : shortcuts::Label(shortcut)) {
+    if (c == '+') keys.emplace_back();
+    else keys.back() += c;
+  }
+  std::vector<int> key_widths(keys.size());
   const int key_gap = px(28);
   const int key_height = (std::max)(px(44),
       static_cast<int>(lines[1].bounds.bottom) + 2 * px(10));
@@ -128,7 +135,7 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
   if (!Select(dc, resources.fonts[1])) return false;
   for (size_t i = 0; i < keys.size(); ++i) {
     SIZE extent{};
-    if (!GetTextExtentPoint32W(dc, keys[i], lstrlenW(keys[i]), &extent)) return false;
+    if (!GetTextExtentPoint32W(dc, keys[i].c_str(), static_cast<int>(keys[i].size()), &extent)) return false;
     key_widths[i] = (std::max)(px(48), static_cast<int>(extent.cx) + 2 * px(14));
     row_width += key_widths[i];
   }
@@ -158,7 +165,7 @@ bool DrawPrivacyCover(HDC dc, const RECT& rect, UINT dpi, HINSTANCE module,
     if (!RoundRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom, px(16), px(16)))
       return false;
     SetTextColor(dc, lines[1].color);
-    if (!DrawTextW(dc, keys[i], -1, &bounds, key_flags)) return false;
+    if (!DrawTextW(dc, keys[i].c_str(), -1, &bounds, key_flags)) return false;
     left += key_widths[i];
     if (i + 1 < keys.size()) {
       RECT plus_bounds{left, key_top, left + key_gap, key_top + key_height};

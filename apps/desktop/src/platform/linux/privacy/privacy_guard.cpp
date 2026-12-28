@@ -1,5 +1,8 @@
 /* Copyright (c) 2026 by DI JUNKUN, All Rights Reserved. */
 #include "privacy_guard.h"
+#include "../../common/input/local_shortcuts.h"
+#include "../virtual_display/evdi_display.h"
+#include "../virtual_display/evdi_mode.h"
 
 #include <X11/XKBlib.h>
 #include <X11/Xatom.h>
@@ -21,6 +24,8 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <string>
@@ -28,6 +33,7 @@
 #include <vector>
 
 namespace crossdesk {
+extern std::map<int, int> vkCodeToX11KeySym;
 namespace {
 using Clock = std::chrono::steady_clock;
 using Gamma = std::unique_ptr<XRRCrtcGamma, decltype(&XRRFreeGamma)>;
@@ -47,6 +53,37 @@ template <size_t N>
 void SetText(char (&dest)[N], const std::string& text) {
   std::strncpy(dest, text.c_str(), N - 1);
   dest[N - 1] = '\0';
+}
+
+// A virtual scanout has no local panel or hardware gamma ramp. Do not
+// exempt an output just because its name resembles a DisplayLink connector.
+// Require our complete EDID on both Xorg and the EVDI kernel device.
+bool IsCrossDeskEvdi(Display* display, RROutput output) {
+  if (access("/sys/devices/evdi", F_OK)) return false;
+  const Atom atom = XInternAtom(display, "EDID", True);
+  if (!atom) return false;
+  Atom type = None;
+  int format = 0;
+  unsigned long count = 0, remaining = 0;
+  unsigned char* data = nullptr;
+  const auto result = XRRGetOutputProperty(display, output, atom, 0, 32, False, False,
+      XA_INTEGER, &type, &format, &count, &remaining, &data);
+  std::unique_ptr<unsigned char, decltype(&XFree)> owned(data, XFree);
+  if (result != Success || !data || type != XA_INTEGER || format != 8 ||
+      count != 128 || remaining || data[12] >= 64) return false;
+  const int card = data[12];
+  const DisplayResolution mode{data[56] + ((data[58] >> 4) << 8),
+                               data[59] + ((data[61] >> 4) << 8)};
+  if (!evdi::Timing{mode}.Valid()) return false;
+  const auto edid = evdi::MakeEdid({mode}, 0x43530000u + card);
+  if (!std::equal(edid.begin(), edid.end(), data)) return false;
+  const auto path = "/sys/class/drm/card" + std::to_string(card);
+  std::error_code ec;
+  const auto driver = std::filesystem::canonical(path + "/device/driver", ec);
+  if (ec || driver.filename() != "evdi") return false;
+  evdi::Edid actual{};
+  std::ifstream file(path + "-DVI-I-1/edid", std::ios::binary);
+  return file.read(reinterpret_cast<char*>(actual.data()), actual.size()) && actual == edid;
 }
 
 struct Output {
@@ -96,7 +133,9 @@ class NativePrivacy {
     if (display_) XCloseDisplay(display_);
   }
 
-  void Query() {
+  void Query(bool display_off) {
+    reply_.display_off = display_off;
+    reply_.failure[0] = '\0';
     reply_.supported = reply_.input_supported = false;
     std::string error;
     if (!Initialize(error)) {
@@ -105,8 +144,19 @@ class NativePrivacy {
     }
     std::vector<Output> outputs;
     std::vector<Device> devices;
-    if (!ReadOutputs(outputs, true, error) || !ReadDevices(devices, error)) {
+    uint32_t isolated = 0;
+    if (!ReadOutputs(outputs, !display_off, error, &isolated) || !ReadDevices(devices, error)) {
       SetText(reply_.capability_reason, error);
+      return;
+    }
+    // A running window-follow session already owns the only free device.
+    // Display-off does not require a readable or writable hardware gamma ramp.
+    if (display_off && !isolated &&
+        (outputs.size() != 1 || outputs[0].connectors.size() != 1 ||
+         outputs[0].x || outputs[0].y || outputs[0].rotation != RR_Rotate_0 ||
+         !EvdiDisplay::Available(display_))) {
+      SetText(reply_.capability_reason,
+              "Turning off physical displays requires a single Xorg monitor and an available EVDI device");
       return;
     }
     const bool keyboard = std::any_of(devices.begin(), devices.end(),
@@ -122,31 +172,28 @@ class NativePrivacy {
     reply_.input_supported = std::none_of(
         devices.begin(), devices.end(), [](const auto& d) { return d.touch; });
     SetText(reply_.capability_reason,
-            reply_.input_supported
-                ? "X11 privacy black screen available; local recovery: "
-                  "Ctrl+Alt+Shift+F12"
-                : "X11 privacy black screen available; touchscreen input "
-                  "blocking is unavailable");
+            std::string(display_off ? "X11 EVDI privacy" : "X11 privacy black screen") +
+            (reply_.input_supported ? " available"
+                                    : " available; touchscreen input blocking is unavailable"));
   }
 
-  void SetLocalUnlockAllowed(bool allowed) { allow_local_unlock_ = allowed; }
+  void SetUnlockShortcut(int chord) { unlock_shortcut_ = chord; }
 
-  void Enable(bool block_input) {
+  void Enable(bool block_input, bool display_off) {
     ++reply_.generation;
-    reply_.failure[0] = '\0';
     reply_.emergency = false;
     if (!reply_.recovered) {
       Fail("Linux privacy resources are still in use");
       return;
     }
-    Query();
+    Query(display_off);
     if (!reply_.supported || (block_input && !reply_.input_supported)) {
       Fail(reply_.capability_reason);
       return;
     }
     std::string error;
     keys_.clear();
-    if (!Acquire(error) || !ReadOutputs(outputs_, true, error) ||
+    if (!Acquire(error) || (!display_off && !ReadOutputs(outputs_, true, error)) ||
         !ReadDevices(devices_, error) || !ProtectInput(block_input, error)) {
       Fail(error);
       return;
@@ -179,6 +226,7 @@ class NativePrivacy {
 
   void Recover() {
     reply_.active = false;
+    reply_.isolated_output = 0;
     if (!display_) {
       reply_.recovered = true;
       return;
@@ -296,7 +344,7 @@ class NativePrivacy {
     if (!XRRQueryExtension(display_, &randr_event_base_, &code) ||
         !XRRQueryVersion(display_, &major, &minor) || major < 1 ||
         (major == 1 && minor < 3)) {
-      error = "Linux privacy screen requires RandR 1.3 display gamma control";
+      error = "Linux privacy screen requires RandR 1.3";
       return false;
     }
     major = 4;
@@ -385,8 +433,10 @@ class NativePrivacy {
   }
 
   bool ReadOutputs(std::vector<Output>& outputs, bool save,
-                   std::string& error) {
+                   std::string& error, uint32_t* isolated = nullptr) {
     outputs.clear();
+    RROutput virtual_output = None;
+    int active = 0;
     x_error = 0;
     for (int screen = 0; screen < ScreenCount(display_); ++screen) {
       const Window root = RootWindow(display_, screen);
@@ -405,6 +455,11 @@ class NativePrivacy {
           return false;
         }
         if (!info->mode || !info->noutput) continue;
+        ++active;
+        if (info->noutput == 1 && IsCrossDeskEvdi(display_, info->outputs[0])) {
+          virtual_output = info->outputs[0];
+          continue;
+        }
         Output output;
         output.root = root;
         output.crtc = resources->crtcs[i];
@@ -421,10 +476,12 @@ class NativePrivacy {
       }
     }
     XSync(display_, False);
-    if (x_error || (save && outputs.empty())) {
+    if (x_error || (save && outputs.empty() && !virtual_output)) {
       error = "No controllable Linux display outputs";
       return false;
     }
+    if (isolated)
+      *isolated = active == 1 && ScreenCount(display_) == 1 ? virtual_output : None;
     return true;
   }
 
@@ -601,7 +658,11 @@ class NativePrivacy {
         }))
       return;
     keys_[source][keycode] = down;
-    bool ctrl = false, alt = false, shift = false;
+    if (!down || !unlock_shortcut_) return;
+    const auto key = vkCodeToX11KeySym.find(unlock_shortcut_ & shortcuts::kKeyMask);
+    if (key == vkCodeToX11KeySym.end() || XKeysymToKeycode(display_, key->second) != keycode)
+      return;
+    bool ctrl = false, alt = false, shift = false, meta = false;
     for (const auto& [id, keys] : keys_) {
       for (int code = 0; code < 256; ++code) {
         if (!keys[code]) continue;
@@ -609,10 +670,10 @@ class NativePrivacy {
         ctrl |= symbol == XK_Control_L || symbol == XK_Control_R;
         alt |= symbol == XK_Alt_L || symbol == XK_Alt_R;
         shift |= symbol == XK_Shift_L || symbol == XK_Shift_R;
+        meta |= symbol == XK_Super_L || symbol == XK_Super_R;
       }
     }
-    if (allow_local_unlock_ && down && ctrl && alt && shift &&
-        XkbKeycodeToKeysym(display_, keycode, 0, 0) == XK_F12) {
+    if (shortcuts::Modifiers(ctrl, alt, shift, meta) == (unlock_shortcut_ & ~shortcuts::kKeyMask)) {
       reply_.emergency = true;
       Recover();
     }
@@ -623,12 +684,20 @@ class NativePrivacy {
     std::string error;
     std::vector<Output> current;
     std::vector<Device> devices;
-    if (!ReadOutputs(current, false, error) || !ReadDevices(devices, error)) {
+    if (!ReadOutputs(current, false, error, &reply_.isolated_output) ||
+        !ReadDevices(devices, error)) {
       Fail(error);
       return;
     }
     if (devices != devices_) {
       Fail("Local input devices changed; Linux privacy has been turned off");
+      return;
+    }
+    if (reply_.display_off) {
+      // During setup the physical output may still be active. The parent
+      // checks the isolated XID against the capture owner's acknowledgement.
+      if (XGetSelectionOwner(display_, selection_) != owner_)
+        Fail("Cannot verify Linux privacy ownership");
       return;
     }
     x_error = 0;
@@ -692,7 +761,7 @@ class NativePrivacy {
   std::vector<Window> hidden_roots_;
   std::map<int, std::array<bool, 256>> keys_;
   LinuxPrivacyReply reply_;
-  bool allow_local_unlock_ = true;
+  int unlock_shortcut_ = 0;
   Clock::time_point checked_{};
 };
 }  // namespace
@@ -722,34 +791,37 @@ int RunLinuxPrivacyGuard() {
     poll(fds, 2, privacy.Reply().active ? 25 : 250);
     if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) break;
     for (int i = 0; i < 64; ++i) {
-      LinuxPrivacyCommand command;
-      const auto bytes = recv(socket, &command, sizeof(command), 0);
+      LinuxPrivacyRequest request{};
+      const auto bytes = recv(socket, &request, sizeof(request), 0);
       if (bytes < 0 &&
           (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
         break;
-      if (bytes != sizeof(command)) {
+      if (bytes != sizeof(request)) {
         connected = false;
         break;
       }
       heartbeat = Clock::now();
+      const auto command = request.command;
       switch (command) {
         case LinuxPrivacyCommand::query:
-          if (!privacy.Reply().active) privacy.Query();
+        case LinuxPrivacyCommand::query_display_off:
+          if (!privacy.Reply().active)
+            privacy.Query(command == LinuxPrivacyCommand::query_display_off);
           break;
         case LinuxPrivacyCommand::enable:
-          privacy.Enable(false);
-          break;
         case LinuxPrivacyCommand::enable_blocking:
-          privacy.Enable(true);
+        case LinuxPrivacyCommand::enable_display_off:
+        case LinuxPrivacyCommand::enable_display_off_blocking:
+          privacy.Enable(command == LinuxPrivacyCommand::enable_blocking ||
+                         command == LinuxPrivacyCommand::enable_display_off_blocking,
+                         command == LinuxPrivacyCommand::enable_display_off ||
+                         command == LinuxPrivacyCommand::enable_display_off_blocking);
           break;
         case LinuxPrivacyCommand::recover:
           privacy.Recover();
           break;
-        case LinuxPrivacyCommand::allow_local_unlock:
-          privacy.SetLocalUnlockAllowed(true);
-          break;
-        case LinuxPrivacyCommand::forbid_local_unlock:
-          privacy.SetLocalUnlockAllowed(false);
+        case LinuxPrivacyCommand::set_unlock_shortcut:
+          privacy.SetUnlockShortcut(request.unlock_shortcut);
           break;
         case LinuxPrivacyCommand::heartbeat:
           break;
@@ -768,7 +840,8 @@ int RunLinuxPrivacyGuard() {
           "Privacy controller stopped responding; local desktop and input "
           "restored");
     const auto& after = privacy.Reply();
-    dirty |= before.active != after.active ||
+    dirty |= before.isolated_output != after.isolated_output ||
+             before.active != after.active ||
              before.recovered != after.recovered ||
              before.emergency != after.emergency ||
              std::strcmp(before.failure, after.failure) != 0;

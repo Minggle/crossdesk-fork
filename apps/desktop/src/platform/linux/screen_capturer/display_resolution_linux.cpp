@@ -2,151 +2,22 @@
 
 #include <X11/Xatom.h>
 #include <X11/extensions/Xrandr.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cmath>
 #include <map>
 #include <memory>
+#include <string_view>
 #include <utility>
 
-#include "platform.h"
-#include "x11_error_trap.h"
+#include "../headless/headless_session.h"
+#include "randr_session.h"
+#include "../virtual_display/evdi_display.h"
 
 namespace crossdesk {
 namespace {
-
-template <typename T, auto Free>
-using XOwner = std::unique_ptr<T, decltype(Free)>;
-using Resources = XOwner<XRRScreenResources, XRRFreeScreenResources>;
-using Output = XOwner<XRROutputInfo, XRRFreeOutputInfo>;
-using Crtc = XOwner<XRRCrtcInfo, XRRFreeCrtcInfo>;
-
-struct ModeState {
-  RRCrtc crtc = None;
-  RRMode mode = None;
-  int x = 0, y = 0;
-  Rotation rotation = RR_Rotate_0;
-  std::vector<RROutput> outputs;
-};
-
-// Grab the server only for mode changes that must validate and modify the same
-// outputs atomically. Enumeration can use RandR's cached configuration.
-enum class RandrAccess { Read, Change };
-class RandrSession {
- public:
-  explicit RandrSession(RandrAccess access, const char* address = nullptr)
-      : display(IsWaylandSession() ? nullptr : XOpenDisplay(address)) {
-    if (!display) return;
-    trap = std::make_unique<ScopedX11ErrorTrap>(display);
-    int opcode = 0, event = 0, error = 0;
-    int major = 1, minor = 3;
-    if (XQueryExtension(display, "XWAYLAND", &opcode, &event, &error) ||
-        !XRRQueryVersion(display, &major, &minor) ||
-        major < 1 || (major == 1 && minor < 3)) return;
-    root = DefaultRootWindow(display);
-    if (access == RandrAccess::Change) {
-      XGrabServer(display);
-      grabbed = true;
-      XRRSelectInput(display, root, RRScreenChangeNotifyMask);
-    }
-    resources.reset(XRRGetScreenResourcesCurrent(display, root));
-  }
-  ~RandrSession() {
-    resources.reset();
-    if (grabbed) XUngrabServer(display);
-    trap.reset();
-    if (display) XCloseDisplay(display);
-  }
-  RandrSession(const RandrSession&) = delete;
-  RandrSession& operator=(const RandrSession&) = delete;
-
-  Output GetOutput(RROutput id) const {
-    return Output(XRRGetOutputInfo(display, resources.get(), id),
-                  XRRFreeOutputInfo);
-  }
-  Crtc GetCrtc(RRCrtc id) const {
-    return Crtc(XRRGetCrtcInfo(display, resources.get(), id), XRRFreeCrtcInfo);
-  }
-  const XRRModeInfo* FindMode(RRMode id) const {
-    for (int i = 0; i < resources->nmode; ++i)
-      if (resources->modes[i].id == id) return &resources->modes[i];
-    return nullptr;
-  }
-  std::string OutputKey(RROutput id, const XRROutputInfo& output) const {
-    // EDID distinguishes a replacement monitor on the same connector. Virtual
-    // outputs without EDID still have a server-local output ID and name.
-    uint64_t hash = 14695981039346656037ull;
-    Atom type = None;
-    int format = 0;
-    unsigned long count = 0, remaining = 0;
-    unsigned char* data = nullptr;
-    const Atom edid = XInternAtom(display, "EDID", True);
-    if (edid != None &&
-        XRRGetOutputProperty(display, id, edid, 0, 1024, False, False,
-                             AnyPropertyType, &type, &format, &count,
-                             &remaining, &data) == Success &&
-        type == XA_INTEGER && format == 8 && data) {
-      for (unsigned long i = 0; i < count; ++i)
-        hash = (hash ^ data[i]) * 1099511628211ull;
-    }
-    if (data) XFree(data);
-    return std::to_string(id) + ":" +
-           std::string(output.name, output.nameLen) + ":" + std::to_string(hash);
-  }
-
-  bool SimpleGeometry(RRCrtc id) const {
-    // Changing a scaled/panning desktop also requires compositor-specific
-    // policy. Do not overwrite those settings with an unscaled mode.
-    XRRCrtcTransformAttributes* transform = nullptr;
-    if (!XRRGetCrtcTransform(display, id, &transform) || !transform) return false;
-    bool identity = true;
-    for (int row = 0; row < 3; ++row) {
-      for (int col = 0; col < 3; ++col) {
-        const XFixed expected = row == col ? 65536 : 0;
-        identity &= transform->currentTransform.matrix[row][col] == expected &&
-                    transform->pendingTransform.matrix[row][col] == expected;
-      }
-    }
-    XFree(transform);
-    XOwner<XRRPanning, XRRFreePanning> panning(
-        XRRGetPanning(display, resources.get(), id), XRRFreePanning);
-    return identity && (!panning || (!panning->width && !panning->height));
-  }
-
-  bool Resolve(RROutput id, const std::string& name, ModeState& state,
-               std::string& key) const {
-    if (!resources ||
-        std::find(resources->outputs, resources->outputs + resources->noutput,
-                  id) == resources->outputs + resources->noutput) return false;
-    auto output = GetOutput(id);
-    if (!output || output->connection != RR_Connected || !output->crtc ||
-        name != std::string(output->name, output->nameLen)) return false;
-    auto crtc = GetCrtc(output->crtc);
-    if (!crtc || !crtc->mode || crtc->noutput <= 0 ||
-        !SimpleGeometry(output->crtc)) return false;
-    state = {output->crtc, crtc->mode, crtc->x, crtc->y, crtc->rotation,
-             {crtc->outputs, crtc->outputs + crtc->noutput}};
-    key = DisplayString(display);
-    // A mirrored CRTC changes all its outputs together. Validate every member
-    // on apply and restore, including replacements on a cloned connector. Use
-    // the same key for every member so requests through another mirrored slot
-    // share the original restoration baseline instead of saving an interim mode.
-    auto sorted = state.outputs;
-    std::sort(sorted.begin(), sorted.end());
-    for (auto member : sorted) {
-      auto clone = GetOutput(member);
-      if (!clone || clone->connection != RR_Connected) return false;
-      key += "|" + OutputKey(member, *clone);
-    }
-    return key.size() <= 1024;
-  }
-
-  Display* display = nullptr;
-  Window root = None;
-  Resources resources{nullptr, XRRFreeScreenResources};
-  std::unique_ptr<ScopedX11ErrorTrap> trap;
-  bool grabbed = false;
-};
+using namespace randr;
 
 DisplayResolution ModeSize(const XRRModeInfo& mode, Rotation rotation) {
   if (rotation & (RR_Rotate_90 | RR_Rotate_270))
@@ -165,6 +36,42 @@ DisplayModeRecord::Mode ModeSignature(const XRRModeInfo& mode, Rotation rotation
           mode.modeFlags, rotation};
 }
 
+// Only the private Xvfb started by RunHeadless accepts controller-defined
+// dimensions. Never submit a new timing to a monitor or a reused desktop.
+std::optional<DisplayResolution> XvfbLimit(const RandrSession& session, const ModeState& state) {
+  if (private_xvfb_display.empty() || private_xvfb_display != DisplayString(session.display) ||
+      session.resources->noutput != 1 || session.resources->ncrtc != 1 ||
+      state.outputs.size() != 1 || state.x || state.y || state.rotation != RR_Rotate_0) return {};
+  const auto output = session.GetOutput(state.outputs.front());
+  if (!output || std::string_view(output->name, output->nameLen) != "screen") return {};
+  int min_w, min_h, max_w, max_h;
+  if (!XRRGetScreenSizeRange(session.display, session.root, &min_w, &min_h, &max_w, &max_h) ||
+      min_w > 320 || min_h > 320 || max_w < 320 || max_h < 320 ||
+      max_w > 8192 || max_h > 8192) return {};
+  return DisplayResolution{max_w & ~1, max_h & ~1};
+}
+
+std::string ViewportModeName(DisplayResolution size) {
+  return "CrossDesk-" + std::to_string(getpid()) + "-" + std::to_string(size.width) +
+         "x" + std::to_string(size.height);
+}
+
+bool IsViewportMode(const XRRModeInfo& mode) {
+  return !private_xvfb_display.empty() && !mode.dotClock && mode.name &&
+         std::string_view(mode.name, mode.nameLength) == ViewportModeName(ModeSize(mode, RR_Rotate_0));
+}
+
+// A desktop settings daemon can switch back before we restore the screen.
+// Retire our inactive modes even when the current mode is already native.
+void PruneViewportModes(const RandrSession& session, RROutput output, RRMode keep) {
+  for (int i = 0; i < session.resources->nmode; ++i) {
+    const auto& mode = session.resources->modes[i];
+    if (mode.id == keep || !IsViewportMode(mode)) continue;
+    XRRDeleteOutputMode(session.display, output, mode.id);
+    XRRDestroyMode(session.display, mode.id);
+  }
+}
+
 std::vector<RRMode> Choices(const RandrSession& session, const ModeState& state) {
   const auto* current = session.FindMode(state.mode);
   if (!current) return {};
@@ -178,7 +85,7 @@ std::vector<RRMode> Choices(const RandrSession& session, const ModeState& state)
   for (int i = 0; i < session.resources->nmode; ++i) {
     const auto& mode = session.resources->modes[i];
     const auto size = ModeSize(mode, state.rotation);
-    if (!ValidDisplayResolution(size) ||
+    if (!ValidDisplayResolution(size) || IsViewportMode(mode) ||
         (mode.modeFlags & (RR_Interlace | RR_DoubleScan))) continue;
     bool supported = true;
     for (const auto& output : outputs) {
@@ -206,54 +113,8 @@ std::vector<RRMode> Choices(const RandrSession& session, const ModeState& state)
   return result;
 }
 
-struct ScreenSize {
-  int width, height, mm_width, mm_height;
-};
-
-ScreenSize CurrentScreen(const RandrSession& session) {
-  XWindowAttributes attr{};
-  XGetWindowAttributes(session.display, session.root, &attr);
-  // Refresh Xlib's cached physical dimensions after our own resize as well.
-  // A stale DPI value can otherwise make rollback skip restoring millimeters.
-  while (XPending(session.display)) {
-    XEvent event{};
-    XNextEvent(session.display, &event);
-    XRRUpdateConfiguration(&event);
-  }
-  const int screen = DefaultScreen(session.display);
-  return {attr.width, attr.height, DisplayWidthMM(session.display, screen),
-          DisplayHeightMM(session.display, screen)};
-}
-
-bool SetScreen(RandrSession& session, ScreenSize size) {
-  const auto current = CurrentScreen(session);
-  if (current.width != size.width || current.height != size.height ||
-      current.mm_width != size.mm_width || current.mm_height != size.mm_height) {
-    XRRSetScreenSize(session.display, session.root, size.width, size.height,
-                     std::max(1, size.mm_width), std::max(1, size.mm_height));
-  }
-  const auto applied = CurrentScreen(session);
-  return session.trap->SyncAndGetError() == 0 &&
-         applied.width == size.width && applied.height == size.height;
-}
-
-bool SetCrtc(RandrSession& session, const ModeState& state) {
-  // SetScreenSize can advance the resource timestamp.
-  Resources fresh(XRRGetScreenResourcesCurrent(session.display, session.root),
-                  XRRFreeScreenResources);
-  if (!fresh) return false;
-  auto outputs = state.outputs;
-  if (XRRSetCrtcConfig(session.display, fresh.get(), state.crtc, CurrentTime,
-                       state.x, state.y, state.mode, state.rotation,
-                       outputs.data(), int(outputs.size())) != RRSetConfigSuccess)
-    return false;
-  auto applied = session.GetCrtc(state.crtc);
-  return applied && applied->mode == state.mode && applied->x == state.x &&
-         applied->y == state.y && applied->rotation == state.rotation;
-}
-
 bool ChangeMode(RandrSession& session, const ModeState& before, RRMode mode,
-                const ScreenSize* restore_screen = nullptr) {
+                const ScreenSize* restore_screen, bool follow_window) {
   const auto* selected = session.FindMode(mode);
   if (!selected) return false;
   const auto size = ModeSize(*selected, before.rotation);
@@ -265,6 +126,11 @@ bool ChangeMode(RandrSession& session, const ModeState& before, RRMode mode,
     if (!other->mode) continue;
     if (!session.SimpleGeometry(id)) return false;
     if (id != before.crtc) {
+      // Following a window must not grow the captured desktop into a
+      // neighbouring output. Keep manual and restoration choices unchanged.
+      if (follow_window && before.x < other->x + int(other->width) &&
+          before.y < other->y + int(other->height) && before.x + size.width > other->x &&
+          before.y + size.height > other->y) return false;
       width = std::max(width, other->x + int(other->width));
       height = std::max(height, other->y + int(other->height));
     }
@@ -325,21 +191,98 @@ bool ResolveChange(const RandrSession& session,
          session.trap->SyncAndGetError() == 0;
 }
 
-const XRRModeInfo* RequestedMode(const RandrSession& session, const ModeState& state,
-                                 const DisplayResolution& requested) {
+std::optional<XRRModeInfo> RequestedMode(const RandrSession& session, const ModeState& state,
+                                        const DisplayResolutionChange& change) {
+  if (change.virtual_follow) {
+    const auto limit = XvfbLimit(session, state);
+    const auto size = change.resolution;
+    if (!limit || !change.viewport_scale || !FitsVirtualFramebuffer(size, *limit) ||
+        session.trap->SyncAndGetError()) return {};
+    // Xvfb modes have no physical timings. Defer allocation until the
+    // identity and size range have been rechecked under the server grab.
+    XRRModeInfo mode{};
+    mode.width = size.width;
+    mode.height = size.height;
+    return mode;
+  }
   const auto choices = Choices(session, state);
-  if (session.trap->SyncAndGetError()) return nullptr;
+  if (session.trap->SyncAndGetError()) return {};
   for (const auto id : choices) {
     const auto* mode = session.FindMode(id);
-    if (mode && ModeSize(*mode, state.rotation) == requested) return mode;
+    if (mode && ModeSize(*mode, state.rotation) == change.resolution) return *mode;
   }
-  return nullptr;
+  return {};
+}
+
+bool SwitchMode(RandrSession& session, const ModeState& state, RRMode target,
+                const ScreenSize* screen = nullptr, DisplayResolution viewport = {}) {
+  const auto* current = session.FindMode(state.mode);
+  if (!current) return false;
+  const auto limit = XvfbLimit(session, state);
+  const auto output = state.outputs.front();
+  if (target == None) {
+    if (!limit || !FitsVirtualFramebuffer(viewport, *limit)) return false;
+    for (int i = 0; i < session.resources->nmode; ++i) {
+      const auto& mode = session.resources->modes[i];
+      if (IsViewportMode(mode) && ModeSize(mode, state.rotation) == viewport) {
+        target = mode.id;
+        break;
+      }
+    }
+    if (target == state.mode) return !screen || SetScreen(session, *screen);
+  }
+  if (target == None) {
+    auto name = ViewportModeName(viewport);
+    XRRModeInfo mode{};
+    mode.name = name.data();
+    mode.nameLength = name.size();
+    mode.width = viewport.width;
+    mode.height = viewport.height;
+    target = XRRCreateMode(session.display, session.root, &mode);
+    if (!target) return false;
+    XRRAddOutputMode(session.display, output, target);
+    session.resources.reset(XRRGetScreenResourcesCurrent(session.display, session.root));
+    if (!session.resources || session.trap->SyncAndGetError()) {
+      XRRDeleteOutputMode(session.display, output, target);
+      XRRDestroyMode(session.display, target);
+      return false;
+    }
+  }
+  const bool applied = !session.trap->SyncAndGetError() &&
+                       ChangeMode(session, state, target, screen, viewport.width > 0 && !screen);
+  if (limit) PruneViewportModes(session, output, applied ? target : state.mode);
+  return applied;
 }
 
 }  // namespace
 
+std::optional<DisplayInfo> QueryEvdiExtension(uint32_t output) {
+  RandrSession s(RandrAccess::Read);
+  if (!s.resources || !output) return {};
+  const auto info = s.GetOutput(output);
+  if (!info || !info->crtc || info->connection != RR_Connected) return {};
+  const auto crtc = s.GetCrtc(info->crtc);
+  if (!crtc || !crtc->mode || crtc->x <= 0 || crtc->noutput != 1 ||
+      !s.SimpleGeometry(info->crtc) || s.trap->SyncAndGetError()) return {};
+  return DisplayInfo(reinterpret_cast<void*>(uintptr_t(output)), std::string(info->name, info->nameLen),
+                     false, crtc->x, crtc->y, crtc->x + crtc->width, crtc->y + crtc->height);
+}
+
+std::optional<DisplayResolution> QueryEvdiResolution(uint32_t output) {
+  RandrSession s(RandrAccess::Read);
+  if (!s.resources || XRRGetOutputPrimary(s.display, s.root) != output) return {};
+  auto info = s.GetOutput(output);
+  if (!info || !info->crtc || info->connection != RR_Connected) return {};
+  auto crtc = s.GetCrtc(info->crtc);
+  const auto screen = CurrentScreen(s);
+  if (!crtc || !crtc->mode || crtc->x || crtc->y || !s.SimpleGeometry(info->crtc) ||
+      screen.width != int(crtc->width) || screen.height != int(crtc->height) ||
+      s.trap->SyncAndGetError()) return {};
+  return DisplayResolution{screen.width, screen.height};
+}
+
 std::vector<DisplayResolutionInfo> QueryLinuxDisplayResolutions(
-    const std::vector<DisplayInfo>& displays) {
+    const std::vector<DisplayInfo>& displays, bool allow_evdi) {
   if (displays.empty()) return {};
   RandrSession session(RandrAccess::Read);
   if (!session.resources) return {};
@@ -354,6 +297,15 @@ std::vector<DisplayResolutionInfo> QueryLinuxDisplayResolutions(
     if (!current) continue;
     info.current = ModeSize(*current, state.rotation);
     if (!ValidDisplayResolution(info.current)) continue;
+    info.viewport_limit = XvfbLimit(session, state);
+    info.viewport_follow = info.viewport_limit ? ViewportFollow::headless : ViewportFollow::modes;
+    info.virtual_follow = info.viewport_limit && IsViewportMode(*current);
+    if (allow_evdi && displays.size() == 1 && private_xvfb_display.empty() && state.outputs.size() == 1 &&
+        !state.x && !state.y && state.rotation == RR_Rotate_0 && EvdiDisplay::Available(session.display)) {
+      const auto primary = XRRGetOutputPrimary(session.display, session.root);
+      if (!primary || primary == state.outputs.front())
+        info.viewport_follow = ViewportFollow::isolate_exact;
+    }
     for (auto mode : Choices(session, state))
       info.modes.push_back(ModeSize(*session.FindMode(mode), state.rotation));
     result.push_back(std::move(info));
@@ -373,7 +325,7 @@ bool ApplyLinuxDisplayResolution(const std::vector<DisplayInfo>& displays,
     ModeState state;
     if (!ResolveChange(session, displays, change, state)) return false;
     const auto* current = session.FindMode(state.mode);
-    const auto* target = RequestedMode(session, state, change.resolution);
+    const auto target = RequestedMode(session, state, change);
     if (!current || !target) return false;
     if (target->id == state.mode) return true;
     const auto screen = CurrentScreen(session);
@@ -386,11 +338,12 @@ bool ApplyLinuxDisplayResolution(const std::vector<DisplayInfo>& displays,
   ModeState state;
   if (!ResolveChange(session, displays, change, state)) return false;
   const auto* current = session.FindMode(state.mode);
-  const auto* target = RequestedMode(session, state, change.resolution);
+  const auto target = RequestedMode(session, state, change);
   if (!current || !target) return false;
   if (before && (ModeSignature(*current, state.rotation) != record.original ||
                  ModeSignature(*target, state.rotation) != record.applied)) return false;
-  return target->id == state.mode || ChangeMode(session, state, target->id);
+  return target->id == state.mode || SwitchMode(session, state, target->id, nullptr,
+      change.viewport_scale ? change.resolution : DisplayResolution{});
 }
 
 bool RecoverLinuxDisplayResolution(const std::string& key, const DisplayModeRecord& record) {
@@ -412,7 +365,7 @@ bool RecoverLinuxDisplayResolution(const std::string& key, const DisplayModeReco
     for (int index = 0; index < session.resources->nmode; ++index) {
       const auto& mode = session.resources->modes[index];
       if (ModeSignature(mode, state.rotation) == record.original)
-        return ChangeMode(session, state, mode.id, &screen);
+        return SwitchMode(session, state, mode.id, &screen);
     }
     return false;
   }
@@ -425,11 +378,17 @@ std::function<bool()> CaptureLinuxDisplayResolution(
   RandrSession session(RandrAccess::Change);
   ModeState original;
   if (!ResolveChange(session, displays, change, original)) return {};
+  const auto* mode = session.FindMode(original.mode);
+  if (!mode) return {};
+  // A later resize retires the temporary mode ID. Rollback can reproduce
+  // its dimensions on our private server without retaining old timings.
+  const auto viewport = IsViewportMode(*mode) && XvfbLimit(session, original)
+      ? ModeSize(*mode, original.rotation) : DisplayResolution{};
   const auto screen = CurrentScreen(session);
   const std::string address = DisplayString(session.display);
   const auto display = displays[change.display_id];
   const auto key = change.display_key;
-  return [address, display, key, original, screen] {
+  return [address, display, key, original, screen, viewport] {
     RandrSession session(RandrAccess::Change, address.c_str());
     ModeState current;
     std::string current_key;
@@ -443,8 +402,12 @@ std::function<bool()> CaptureLinuxDisplayResolution(
     if (current.mode == original.mode && actual_screen.width == screen.width &&
         actual_screen.height == screen.height &&
         actual_screen.mm_width == screen.mm_width &&
-        actual_screen.mm_height == screen.mm_height) return true;
-    return ChangeMode(session, current, original.mode, &screen);
+        actual_screen.mm_height == screen.mm_height) {
+      if (XvfbLimit(session, current))
+        PruneViewportModes(session, current.outputs.front(), current.mode);
+      return true;
+    }
+    return SwitchMode(session, current, viewport.width ? None : original.mode, &screen, viewport);
   };
 }
 

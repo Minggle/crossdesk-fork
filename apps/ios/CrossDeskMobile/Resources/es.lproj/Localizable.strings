@@ -14,7 +14,7 @@
 "%1$@ 条未读" = "%1$@ elementos no leídos";
 "%1$@键盘页" = "Página del teclado %1$@";
 "%1$@，接收 %2$@，发送 %3$@，丢包率 %4$@" = "%1$@, recepción de %2$@, envío de %3$@, tasa de pérdida de paquetes %4$@";
-"CrossDesk 使用局域网发现并建立原生 P2P 远程控制连接。" = "CrossDesk utiliza la red local para descubrir y establecer conexiones nativas de control remoto P2P.";
+"CrossDesk 使用本地网络发现并连接局域网内的电脑。" = "CrossDesk utiliza la red local para encontrar equipos y conectarse a ellos.";
 "Ctrl+Alt+Del 需要远端启用 Windows 系统服务" = "Ctrl+Alt+Del requiere activación remota de los servicios del sistema Windows";
 "GNU GPL 第 3 版" = "GNU GPL versión 3";
 "OpenFEC 告知" = "Aviso OpenFEC";
@@ -42,7 +42,7 @@
 "全部已读" = "Marcar todo como leído";
 "公告加载失败，请重试。" = "Error al cargar el anuncio, inténtelo de nuevo.";
 "公告详情" = "Detalles del anuncio";
-"共 %1$@ 条 · %2$@ 条未读" = "Total de elementos %1$@· Elementos no leídos %2$@";
+"共 %1$@ 条 · %2$@ 条未读" = "Total de elementos %1$@ · Elementos no leídos %2$@";
 "关于" = "Acerca de";
 "关于 CrossDesk" = "Acerca de CrossDesk";
 "关于，有新版本" = "Acerca de, hay una nueva versión.";
@@ -60,7 +60,7 @@
 "刷新公告" = "Actualizar anuncio";
 "剪贴板" = "Portapapeles";
 "双向自动同步文本剪贴板" = "Sincronizar texto automáticamente en ambos sentidos";
-"仅本次会话。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。" = "Solo en esta sesión. Al volver a la app, el texto recién copiado se envía al equipo remoto. El texto que copies allí reemplaza el contenido del portapapeles local.";
+"默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。" = "Activado de forma predeterminada. Al volver a la app, el texto recién copiado se envía al equipo remoto. El texto que copies allí reemplaza el contenido del portapapeles local.";
 "无法访问剪贴板，请重试。" = "No se puede acceder al portapapeles. Inténtelo de nuevo.";
 "剪贴板中没有文本" = "No hay texto en el portapapeles";
 "剪贴板文本超过 128 KiB" = "El texto del portapapeles supera los 128 KiB";
@@ -241,11 +241,11 @@
 "拖动虚拟鼠标" = "Mover el ratón virtual";
 "被控端不支持直接输入中文，请更新 macOS 被控端；也可先复制文字，通过远控菜单的剪贴板发送后粘贴" = "El terminal controlado no admite la entrada directa de chino; actualice el terminal controlado por macOS; También puedes copiar el texto primero, enviarlo a través del portapapeles del menú del control remoto y luego pegarlo.";
 "被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。" = "La pantalla de privacidad remota se desbloqueó usando el acceso directo local. Bloquéelo nuevamente para restaurar la privacidad y deshabilitar el desbloqueo de accesos directos locales.";
-"被控端平台：%1$@" = "Plataforma terminal controlada:%1$@";
+"被控端平台：%1$@" = "Plataforma terminal controlada: %1$@";
 "被控端版本过低，请升级到最新版本。" = "La versión controlada es demasiado baja; actualice a la última versión.";
 "被控端编码器" = "Codificador remoto";
 "视频" = "Vídeo";
-"视频 %1$@×%2$@ · %3$@ 帧" = "Vídeo %1$@×%2$@· Cuadros %3$@";
+"视频 %1$@×%2$@ · %3$@ 帧" = "Vídeo %1$@×%2$@ · Cuadros %3$@";
 "触摸位置直接对应远端屏幕位置，适合快速定位。" = "La posición táctil corresponde directamente a la posición de la pantalla remota, que es adecuada para un posicionamiento rápido.";
 "许可" = "Licencia";
 "许可与版权声明" = "Licencias y avisos de derechos de autor";
@@ -314,8 +314,10 @@
 "App Store 暂无可用更新" = "No hay actualizaciones disponibles en el App Store por ahora";
 "暂时无法在当前地区的 App Store 查询到此应用" = "No se encontró esta app en el App Store de la región actual";
 "新版本需要 iOS %1$@ 或更高版本" = "La nueva versión requiere iOS %1$@ o posterior";
+"跟随本机屏幕" = "Ajustar a esta pantalla";
 "被控端分辨率" = "Resolución de la pantalla remota";
 "设备不支持" = "No compatible";
+"屏幕尺寸自适应调整中" = "Ajustando el tamaño de la pantalla";
 "等待电脑端确认…" = "Esperando confirmación del ordenador...";
 "将配对信息添加到被控端的可信设备列表，并核对指纹。" = "Añada esta información de emparejamiento a la lista de confianza del dispositivo controlado y verifique la huella.";
 "本机配对信息" = "Información de este dispositivo";
@@ -438,6 +440,7 @@
 "轻点选中，双指缩放，再点编辑" = "Toca para seleccionar, pellizca para cambiar el tamaño y vuelve a tocar para editar";
 "调整大小" = "Cambiar tamaño";
 "原生触控" = "Toque nativo";
+"点击输入框自动弹出键盘" = "Mostrar el teclado al tocar un campo de texto";
 "显示" = "Mostrar";
 "隐藏" = "Ocultar";
 "会话设置" = "Ajustes de sesión";
@@ -522,3 +525,12 @@
 "映射方案" = "Distribución de teclas";
 "快捷键习惯" = "Atajos habituales";
 "物理位置" = "Posición física";
+"远程开机" = "Encendido remoto";
+"唤醒代理 ID（留空则本地发送）" = "ID del agente (vacío para envío local)";
+"正在发送唤醒请求…" = "Enviando solicitud…";
+"已发送唤醒包，等待设备上线…" = "Paquete enviado. Esperando al dispositivo…";
+"无法发送，请检查网卡和所在子网。" = "Error al enviar. Revise adaptador y subred.";
+"代理不可用，请检查授权和服务端版本。" = "Agente no disponible. Revise permisos y versión del servidor.";
+"等待超时，请检查电源和网络唤醒设置。" = "Tiempo agotado. Revise la alimentación y WoL.";
+"请检查 MAC、IPv4 和设备 ID。" = "Revise MAC, IPv4 e ID.";
+"在 iOS 上发送唤醒包需要允许访问本地网络，且应用签名须具备组播权限。" = "La activación local en iOS requiere acceso a la red local y una app firmada con el permiso de multidifusión.";

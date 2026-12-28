@@ -24,6 +24,7 @@ class PrivacyInputGuard {
  public:
   ~PrivacyInputGuard();
   bool Start(HWND owner, UINT exit_message, std::string& error);
+  void SetUnlockShortcut(int chord) { unlock_shortcut_.store(chord); }
   void Stop();
   bool Healthy(std::string& error) const;
   bool stopped() const { return !thread_.joinable(); }
@@ -42,6 +43,7 @@ class PrivacyInputGuard {
   HANDLE ready_ = nullptr;
   HWND owner_ = nullptr;
   UINT exit_message_ = 0;
+  std::atomic<int> unlock_shortcut_{0};
   std::atomic<bool> healthy_{false};
   std::atomic<bool> running_{false};
   std::atomic<ULONGLONG> last_pump_{0};

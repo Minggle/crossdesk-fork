@@ -37,7 +37,9 @@ xmake b crossdesk
 .\build\windows\x86\release\crossdesk.exe
 ```
 
-分发时从同一输出目录复制 EXE、DLL 和 `usbmmidd_v2` 文件夹。x86 进程不支持高层级隐私遮罩。
+分发时从同一输出目录复制 EXE、DLL 和 `vdd` 文件夹。x86 进程不支持高层级隐私遮罩。
+
+驱动目录包含 x64 和 ARM64 两套已签名的 VDD 文件及 MIT 许可。即使构建 x86 客户端，也要保留这两套文件，打包脚本会校验它们的 SHA-256。
 
 制作安装版需要 NSIS，确保 `makensis` 在 `PATH` 中。以下命令将 x86 非便携版本编译到单独的目录，生成包含更新程序和 Windows 服务的安装包：
 
@@ -47,7 +49,7 @@ xmake b crossdesk
 .\apps\desktop\scripts\windows\pkg.ps1 -Arch x86 -Version v1.7.8 -BuildRoot build/installer
 ```
 
-产物为 `apps/desktop/scripts/windows/crossdesk-win-x86-v1.7.8.exe`。构建 x64 安装版时，将上述两处 `x86` 改为 `x64`。完整流程见 [Windows 打包脚本](../apps/desktop/scripts/windows/pkg.ps1) 和 [CI 工作流](../.github/workflows/build.yml)。手动部署时需保留运行库、两个服务辅助程序以及 `usbmmidd_v2` 驱动文件夹（构建后由 xmake 复制到输出目录），见 [Windows 服务说明](README_ZH.md#windows-service)。
+产物为 `apps/desktop/scripts/windows/crossdesk-win-x86-v1.7.8.exe`。构建 x64 安装版时，将上述两处 `x86` 改为 `x64`。完整流程见 [Windows 打包脚本](../apps/desktop/scripts/windows/pkg.ps1) 和 [CI 工作流](../.github/workflows/build.yml)。手动部署时需保留运行库、两个服务辅助程序以及 `vdd` 驱动文件夹（构建后由 xmake 复制到输出目录），见 [Windows 服务说明](README_ZH.md#windows-service)。
 
 便携构建完成后，使用 `pkg.ps1 -Arch x86 -Version v1.7.8 -Portable` 生成 ZIP。构建工作流分别上传 x86 和 x64 的安装包与便携包，只有 x64 启用 CUDA。桌面版本标签会将四个文件一并发布到 GitHub Release 和下载服务器，并更新 `version.json`。
 
@@ -184,6 +186,8 @@ libyuv 等第三方包都使用 GCC 10。只指定 `--cc`/`--cxx` 时，依赖�
 
 amd64 构建结果位于 `build/linux/x86_64/release/crossdesk`，arm64 构建结果位于 `build/linux/arm64/release/crossdesk`。
 
+Linux 默认优先使用 VA-API 编解码 H.264 和 H.265，设置 `--USE_CUDA=false` 时也可使用。Xmake 会自动下载 libva 头文件。运行时，CrossDesk 动态加载 `libva-drm.so.2` 和系统 VA 驱动，进程需要有相应 `/dev/dri/renderD*` 节点的读写权限。编码和解码分别探测可用设备。多显卡机器可通过环境变量指定设备，例如 `MINIRTC_VAAPI_DEVICE=/dev/dri/renderD129`，请按实际路径调整。VA-API 与 DRM 屏幕采集开关相互独立。
+
 基础的 X11 构建也使用 D-Bus 管理屏幕共享期间的电源状态。启用 DRM 采集还需要 `libdrm-dev`，启用 Wayland 采集需要 PipeWire 开发头文件。Ubuntu 20.04 使用仓库提供的 PipeWire 头文件 SDK，Ubuntu 22.04 及以上可改用系统的 `libpipewire-0.3-dev` 和 `libspa-0.2-dev` 包。
 
 ```bash
@@ -215,6 +219,7 @@ PipeWire 不属于强制运行时依赖：程序在运行时检测宿主系统�
 ## 通用编译选项
 
 ```text
+--USE_VAAPI=true/false  Linux 下优先使用 VA-API 编解码 H.264 和 H.265，默认启用。
 --USE_CUDA=true/false: 启用 CUDA 硬件编解码，默认不启用。NVENC 编码需要支持 Video Codec SDK 12.0 接口的 NVIDIA 驱动。
 --USE_WAYLAND=true/false: 在 Linux 上启用 Wayland/PipeWire 捕获，默认不启用
 --USE_DRM=true/false: 在 Linux 上启用 DRM 捕获，默认不启用

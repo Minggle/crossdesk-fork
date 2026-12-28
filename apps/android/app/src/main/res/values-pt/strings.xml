@@ -5,10 +5,12 @@
     <string name="text_484092c739e4a3f9" formatted="false">"Do sistema"</string>
     <string name="text_300cb577254eaa90" formatted="false">"Claro"</string>
     <string name="text_29edc1452effafa6" formatted="false">"Escuro"</string>
+    <string name="text_2613ef239f44ce59" formatted="false">"Usar a área do recorte da câmera"</string>
     <string name="text_001b6984b9c4a055" formatted="false">"Ativar picture-in-picture ao trocar de app"</string>
     <string name="text_6d6d42a095b85441" formatted="false">"Remapeamento de teclas físicas"</string>
     <string name="text_176b1211c8266faa" formatted="false">"Ctrl direito como Win remoto"</string>
     <string name="text_24e36f654faffb9c" formatted="false">"Alt+Caps Lock como Alt+Tab remoto"</string>
+    <string name="text_50d535f74dfbb0a6" formatted="false">"Botão Voltar do mouse como clique direito remoto"</string>
     <string name="text_b0fe210aea1da5ec" formatted="false">"Só remapeia teclas físicas recebidas durante o controle remoto em primeiro plano. Não intercepta teclas reservadas ao sistema. O Caps Lock local ainda pode alternar."</string>
     <string name="text_58b6df1059088699" formatted="false">" · Concluído"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" Falha na transferência"</string>
@@ -42,7 +44,7 @@
     <string name="text_789f22a8b1b34797" formatted="false">"Falha ao carregar o anúncio. Tente novamente."</string>
     <string name="text_00554b17c432937e" formatted="false">"Detalhes do anúncio"</string>
     <string name="text_2428420e407fe2e8" formatted="false">"Total "</string>
-    <string name="text_d977c7568cc5201e" formatted="false">"Total de itens {0}· Itens não lidos {1}"</string>
+    <string name="text_d977c7568cc5201e" formatted="false">"Total de itens {0} · Itens não lidos {1}"</string>
     <string name="text_52d25a9e30ba94f1" formatted="false">"Sobre"</string>
     <string name="text_459c1e980c1c8ce2" formatted="false">"Sobre o CrossDesk"</string>
     <string name="text_390a95b65eb33052" formatted="false">"Sobre, há uma nova versão"</string>
@@ -58,7 +60,7 @@
     <string name="text_33e7584cd5c252d7" formatted="false">"Anúncio de atualização"</string>
     <string name="text_8c10e2c1728ddf8e" formatted="false">"Área de transferência"</string>
     <string name="text_942ec7468150ec6c" formatted="false">"Sincronizar texto automaticamente nos dois sentidos"</string>
-    <string name="text_90d6c18906df36df" formatted="false">"Somente nesta sessão. Ao voltar ao app, o texto recém-copiado é enviado ao computador remoto. O texto copiado lá substitui o conteúdo da área de transferência local."</string>
+    <string name="text_1c05562d6aaf79e2" formatted="false">"Ativado por padrão. Ao voltar ao app, o texto recém-copiado é enviado ao computador remoto. O texto copiado lá substitui o conteúdo da área de transferência local."</string>
     <string name="text_517405bc78cc0f2f" formatted="false">"Nenhum texto na área de transferência"</string>
     <string name="text_4927a53bcc886afb" formatted="false">"Carregando…"</string>
     <string name="text_af90a08fec8ee28d" formatted="false">"Carregue mais"</string>
@@ -79,7 +81,7 @@
     <string name="text_d96a21463557171d" formatted="false">"Falha ao iniciar a manutenção de atividade em segundo plano. Mantenha o aplicativo em primeiro plano e reconecte."</string>
     <string name="text_952f7300de0a7bd9" formatted="false">"A conexão em segundo plano foi encerrada. Reconecte."</string>
     <string name="text_da904f715e1cff87" formatted="false">"O serviço de conexão em segundo plano foi interrompido, reconecte."</string>
-    <string name="text_0812359e18082071" formatted="false">"Novas visualizações ainda serão salvas nas conexões subsequentes."</string>
+    <string name="text_0812359e18082071" formatted="false">" Novas visualizações ainda serão salvas nas conexões subsequentes."</string>
     <string name="text_b9086662b1df1f20" formatted="false">"On-line"</string>
     <string name="text_39f2f444a042643e" formatted="false">"Preencha o nome do host ou endereço IPv4, sem protocolo e caminho"</string>
     <string name="text_473400815c0f687d" formatted="false">"Som"</string>
@@ -341,8 +343,10 @@
     <string name="text_ba9a792d063a8c86" formatted="false">", senha salva"</string>
     <string name="text_f4c1f9d7896760a7" formatted="false">", receba "</string>
     <string name="text_42237b5ec70c26f3" formatted="false">", clique em Tentar novamente"</string>
+    <string name="text_921c2bb28de554c2" formatted="false">"Ajustar a esta tela"</string>
     <string name="text_59c9dca5568a6cd3" formatted="false">"Resolução da tela remota"</string>
     <string name="text_36e0073276c0e39f" formatted="false">"Não suportado"</string>
+    <string name="text_5bea496f18071b39" formatted="false">"Ajustando o tamanho da tela"</string>
     <string name="text_7b3440ad0f81b811" formatted="false">"Aguardando confirmação do computador..."</string>
     <string name="text_728ea431051d269e" formatted="false">"Adicione estas informações de pareamento à lista de confiança do dispositivo controlado e confira a impressão digital."</string>
     <string name="text_56a998ff5c730e20" formatted="false">"Informações deste dispositivo"</string>
@@ -469,6 +473,7 @@
     <string name="text_ad676972388dd903" formatted="false">"Toque para selecionar, ajuste o tamanho com dois dedos e toque de novo para editar"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"Alterar tamanho"</string>
     <string name="text_755651185711f539" formatted="false">"Toque nativo"</string>
+    <string name="text_17995f1b5a0ccc59" formatted="false">"Mostrar teclado ao tocar em um campo de texto"</string>
     <string name="text_4e1449e7d5e50593" formatted="false">"Mostrar"</string>
     <string name="text_145219e726b87790" formatted="false">"Ocultar"</string>
     <string name="text_f803a49c79d910de" formatted="false">"Modo de controle"</string>
@@ -554,4 +559,12 @@
     <string name="text_c25686ae83767293" formatted="false">"Não foi possível verificar o pacote de atualização. Baixe-o do site oficial para instalá-lo manualmente."</string>
     <string name="text_64cd6fc7a7333370" formatted="false">"Permita que o CrossDesk instale apps desconhecidos, depois volte e tente novamente."</string>
     <string name="text_d1e5056462f19dab" formatted="false">"A atualização não foi concluída. Tente novamente ou instale manualmente."</string>
+    <string name="text_5e57c58892b37c70" formatted="false">"Ligar remotamente"</string>
+    <string name="text_7d878a6fc612d77a" formatted="false">"ID do agente (vazio para envio local)"</string>
+    <string name="text_17838e237721df39" formatted="false">"Enviando solicitação…"</string>
+    <string name="text_9bc3c1143dd852ec" formatted="false">"Pacote enviado. Aguardando dispositivo…"</string>
+    <string name="text_77a4d15fc89ecd6b" formatted="false">"Falha no envio. Verifique o adaptador e a sub-rede."</string>
+    <string name="text_be900ccc5305eefc" formatted="false">"Agente indisponível. Verifique permissões e versão do servidor."</string>
+    <string name="text_3b998d095d2dcfc7" formatted="false">"Tempo esgotado. Verifique a energia e WoL."</string>
+    <string name="text_583d7fd572a7b5b3" formatted="false">"Verifique MAC, IPv4 e IDs."</string>
 </resources>

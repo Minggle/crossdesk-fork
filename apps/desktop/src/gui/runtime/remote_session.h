@@ -18,6 +18,7 @@
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <shared_mutex>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,7 @@
 #include <stream_names.h>
 #include "display_info.h"
 #include "keyboard_layout_mode.h"
+#include "features/file_transfer/transfer_rate.h"
 #include "features/gallery/preview_resolution.h"
 #include "features/input/macos_modifier_swap.h"
 #include "features/input/scroll_accumulator.h"
@@ -62,11 +64,6 @@ struct FileTransferState {
   std::atomic<bool> file_sending_ = false;
   std::atomic<uint64_t> file_sent_bytes_ = 0;
   std::atomic<uint64_t> file_total_bytes_ = 0;
-  std::atomic<uint32_t> file_send_rate_bps_ = 0;
-  std::mutex file_transfer_mutex_;
-  std::chrono::steady_clock::time_point file_send_start_time_;
-  std::chrono::steady_clock::time_point file_send_last_update_time_;
-  uint64_t file_send_last_bytes_ = 0;
   std::atomic<bool> file_transfer_window_visible_ = false;
   std::atomic<uint32_t> current_file_id_{0};
 
@@ -82,8 +79,14 @@ struct FileTransferState {
 
   enum class FileTransferStatus { Queued, Sending, Completed, Failed, Receiving, Cancelling, Cancelled };
 
-  struct BatchProgress {
+  struct FileCounts {
     size_t files = 0, completed = 0, failed = 0, cancelled = 0;
+    size_t waiting = 0, transferring = 0, cancelling = 0;
+  };
+
+  struct BatchProgress : FileCounts {
+    uint64_t skipped_bytes = 0;
+    // 'queued' marks the end of batch preparation. 'waiting' counts pending files.
     bool scanned = false, queued = false, disconnected = false, legacy = false;
     std::string error;
   };
@@ -96,13 +99,35 @@ struct FileTransferState {
     FileTransferStatus status = FileTransferStatus::Queued;
     uint64_t sent_bytes = 0;
     uint32_t file_id = 0;
-    uint32_t rate_bps = 0;
+    TransferRates rates;
     bool receiving = false;
     uint32_t wire_file_id = 0;
     uint32_t parent_id = 0;
     bool notify_locally = true;
     bool receiver_at_limit = false;
     std::optional<BatchProgress> batch;
+
+    bool Transferring() const {
+      return status == FileTransferStatus::Sending || status == FileTransferStatus::Receiving;
+    }
+
+    // Both the browser and the floating notification aggregate top-level rows only.
+    void CountFiles(FileCounts& totals) const {
+      totals.files += batch ? batch->files : 1;
+      totals.transferring += batch ? batch->transferring : size_t(Transferring());
+      totals.waiting += batch ? batch->waiting : size_t(status == FileTransferStatus::Queued);
+      totals.completed += batch ? batch->completed : size_t(status == FileTransferStatus::Completed);
+      totals.cancelling += batch ? batch->cancelling : size_t(status == FileTransferStatus::Cancelling);
+      totals.cancelled += batch ? batch->cancelled : size_t(status == FileTransferStatus::Cancelled);
+      // A batch can fail before the peer reserves any files.
+      totals.failed += batch && batch->failed ? batch->failed : size_t(status == FileTransferStatus::Failed);
+    }
+
+    uint64_t RemainingBytes() const {
+      const auto remaining = file_size > sent_bytes ? file_size - sent_bytes : 0;
+      const auto skipped = batch ? batch->skipped_bytes : 0;
+      return remaining > skipped ? remaining - skipped : 0;
+    }
   };
   std::vector<FileTransferInfo> file_transfer_list_;
   std::mutex file_transfer_list_mutex_;
@@ -111,26 +136,38 @@ struct FileTransferState {
 // Runtime state for one connected or connecting remote endpoint. It groups the
 // connection, media, input, window and transfer data that share one lifetime.
 struct RemoteSession {
+  enum class SessionPurpose { Desktop, FileTransfer };
   struct StartMode {
     bool background = false;
     bool view_only = false;
     bool load_saved_password = false;
     uint64_t recovery_from = 0;  // Original foreground Join, never a credential.
+    SessionPurpose purpose = SessionPurpose::Desktop;
+    bool FilesOnly() const { return purpose == SessionPurpose::FileTransfer; }
   };
 
   explicit RemoteSession(StartMode mode)
-      : recovery_from_(mode.recovery_from),
-        wall_managed_(mode.background),
-        enable_mouse_control_(!mode.background && !mode.view_only),
-        audio_capture_button_pressed_(!mode.background),
+      : purpose_(mode.purpose),
+        open_files_pending_(mode.FilesOnly()),
+        recovery_from_(mode.recovery_from),
+        wall_managed_(mode.background && !mode.FilesOnly()),
+        enable_mouse_control_(!mode.background && !mode.view_only && !mode.FilesOnly()),
+        audio_capture_button_pressed_(!mode.background && !mode.FilesOnly()),
         view_only_(mode.view_only),
-        control_mouse_(!mode.background && !mode.view_only),
-        stream_window_open_(!mode.background) {}
+        control_mouse_(!mode.background && !mode.view_only && !mode.FilesOnly()),
+        stream_window_open_(!mode.background && !mode.FilesOnly()) {}
+
+  const SessionPurpose purpose_;
+  bool FilesOnly() const { return purpose_ == SessionPurpose::FileTransfer; }
+  // Owned by the UI. Requests die with this connection, including LAN redials.
+  bool open_files_pending_ = false;
+  std::chrono::steady_clock::time_point file_capability_deadline_{};
+  std::atomic<bool> files_unsupported_{false};
 
   // UI-owned. Only this Join's replacement may inherit its stream window.
   uint64_t recovery_from_ = 0;
-  enum class DirectRetry { Idle, Manual, ConsentExpired };
-  std::atomic<DirectRetry> direct_retry_{DirectRetry::Idle};
+  enum class IceRetry { Idle, Manual, ConsentExpired };
+  std::atomic<IceRetry> ice_retry_{IceRetry::Idle};
   std::shared_ptr<Thumbnail> history_store_;
   uint64_t history_generation_ = 0;
   uint64_t history_password_revision_ = 0;
@@ -216,6 +253,7 @@ struct RemoteSession {
   bool enable_mouse_control_ = true;
   bool mouse_controller_is_started_ = false;
   bool audio_capture_button_pressed_ = true;
+  bool resume_audio_after_wall_ = false;
   enum class MicrophoneUi { off, waiting, sending, busy, remote_error, local_error, connection_error };
   MicrophoneUi microphone_ui_ = MicrophoneUi::off;  // UI thread.
   std::atomic<bool> microphone_supported_{false};
@@ -260,6 +298,22 @@ struct RemoteSession {
   int video_height_ = 0;
   std::atomic<int> selected_display_{0};
   std::atomic<int> received_display_{-1};
+  // X11 keeps the RTC peer and stream name when the X server changes.
+  // Only the UI can reopen input, after presenting the replacement frame.
+  enum class CaptureState { Live, ResetPending, Paused, WaitingForFrame };
+  std::atomic<CaptureState> capture_state_{CaptureState::Live};
+  std::atomic<int> capture_display_{-1};
+  std::shared_mutex capture_delivery_mutex_;
+  uint64_t capture_since_us_ = 0;  // Local MiniRTC receive clock, guarded by capture_delivery_mutex_.
+  bool CapturePaused() const {
+    const auto state = capture_state_.load();
+    return state == CaptureState::ResetPending || state == CaptureState::Paused;
+  }
+  void CapturePresented() {
+    if (capture_state_ != CaptureState::WaitingForFrame) return;
+    auto waiting = CaptureState::WaitingForFrame;
+    capture_state_.compare_exchange_strong(waiting, CaptureState::Live);
+  }
   FirstFrameRetry first_frame_retry_;
   bool primary_video_expected_ = false;  // UI thread, including wall previews.
   std::atomic<bool> display_windows_supported_{false};
@@ -268,12 +322,32 @@ struct RemoteSession {
   std::atomic<bool> display_subscription_reset_{false};
   DisplayWindowFrames display_windows_;
   LegacyDisplayInput legacy_display_input_;
-  size_t video_size_ = 0;
   // Assign before conversion. Only publish a completed frame if its
   // sequence is newer than the last frame or session reset (under the lock).
   std::atomic<uint64_t> video_input_sequence_{0};
   uint64_t video_frame_sequence_ = 0;
   VideoLatencyFrame video_frame_timing_;
+
+  // Caller holds video_frame_mutex_.
+  void ClearVideoBuffersLocked(bool keep_thumbnail = false) {
+    front_frame_.reset();
+    back_frame_.reset();
+    if (!keep_thumbnail) {
+      thumbnail_frame_.reset();
+      thumbnail_width_ = thumbnail_height_ = 0;
+      background_snapshot_time_ = {};
+    }
+  }
+
+  // Invalidate conversions started before the reset.
+  void ResetVideoFramesLocked(bool keep_thumbnail = false) {
+    ClearVideoBuffersLocked(keep_thumbnail);
+    video_frame_sequence_ = ++video_input_sequence_;
+    video_frame_timing_ = {};
+    video_width_ = video_height_ = 0;
+    render_rect_dirty_ = true;
+  }
+
   std::shared_ptr<VideoLatencyStats> video_latency_ =
       std::make_shared<VideoLatencyStats>();
   std::atomic<bool> frame_dirty_{true};
@@ -297,17 +371,43 @@ struct RemoteSession {
   bool remote_host_info_received_ = false;
   std::optional<bool> lock_on_disconnect_;
   bool other_controllers_connected_ = false;
+  std::optional<int> fixed_display_;
+  std::optional<uint32_t> capture_epoch_;
   DisconnectLockRequest disconnect_lock_request_;
   bool display_windows_reported_ = false;
+  // Guarded together with the advertised display list by remote_version_mutex_.
+  struct VirtualDisplayRequest {
+    bool available = false;
+    uint32_t id = 0;
+    uint64_t deadline = 0;
+    std::optional<int> result;
+  } virtual_display_;
+  uint32_t next_virtual_display_request_ = 0;
   bool wayland_share_ended_ = false;
   std::atomic<bool> relative_mouse_supported_{false};
   std::atomic<bool> precise_wheel_supported_{false};
   std::atomic<bool> side_buttons_supported_{false};
   bool supports_text_input_ = false;  // Guarded by remote_version_mutex_.
   std::atomic<KeyboardLayoutMode> keyboard_layout_mode_{KeyboardLayoutMode::Physical};
+#ifdef _WIN32
+  // UI thread only. A native hook consumes Caps Lock before Windows can
+  // toggle it. Keep that choice across hook lifetimes for this connection,
+  // but adopt a local change made while another window owned the keyboard.
+  struct {
+    bool local = false;
+    bool effective = false;
+
+    bool Resolve(bool current, bool native) {
+      if (!native || local != current) effective = current;
+      local = current;
+      return effective;
+    }
+  } caps_lock_;
+#endif
   std::string remote_app_version_;
   HostPlatform remote_platform_ = HostPlatform::Unknown;
   std::optional<bool> remote_service_available_;
+  bool remote_elevated_input_blocked_ = false;
   // Retain history metadata after disconnect resets the live capabilities.
   HostPlatform recent_platform_ = HostPlatform::Unknown;
   bool remote_update_dismissed_ = false;

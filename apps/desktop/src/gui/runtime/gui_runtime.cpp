@@ -41,7 +41,16 @@ GuiRuntime::GuiRuntime()
 #ifdef _WIN32
             ScopedUserDesktopInputThread input_thread;
 #endif
-            return ApplyRemoteInput(id, action);
+            const auto result = ApplyRemoteInput(id, action);
+#ifndef __OHOS__
+            if (result == InputOutcome::applied &&
+                (action.focus_request || action.type == ControlType::display_id ||
+                 (action.type == ControlType::mouse && action.m.flag != MouseFlag::move) ||
+                 (action.type == ControlType::touch_frame && (action.contacts.empty() ||
+                   action.contacts.front().phase != TouchPhase::move))))
+              QueueTextFocus(id, action);
+#endif
+            return result;
           },
           [this](const std::string& id) {
 #ifdef _WIN32
@@ -80,6 +89,10 @@ GuiRuntime::~GuiRuntime() {
     automation_tasks_.clear();
   }
   remote_input_.Stop();
+  ReleaseVirtualDisplay();
+#ifndef __OHOS__
+  StopTextFocus();
+#endif
 #if _WIN32
   windows_rdp_handoff_allowed_->store(false, std::memory_order_relaxed);
   windows_rdp_handoff_connected_->store(false, std::memory_order_relaxed);
@@ -111,7 +124,7 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
       (action.type == ControlType::keyboard_state && action.ks.pressed_count == 0 &&
        action.keyboard_locks.Empty());
   const auto available = [](const auto& props) {
-    return props && props->peer_ && !props->closing_ &&
+    return props && !props->FilesOnly() && props->peer_ && !props->closing_ &&
            props->connection_status_ == MiniRtcConnectionConnected;
   };
   std::shared_lock lock(remote_sessions_mutex_);
@@ -132,6 +145,7 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
       config_center_->IsSwapMacosCtrlCmd();
   for (const auto& [id, props] : remote_sessions_) {
     if ((!group && id != target_id) || !available(props) || props->view_only_) continue;
+    if (props->capture_state_ != RemoteSession::CaptureState::Live) continue;
     if (!relay_target.empty()) {
       // A commit already resolved by the first controller can arrive after
       // requesting physical keys. Only the original Windows host may receive it.
@@ -212,6 +226,16 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
       };
       if (action.type == ControlType::keyboard_state) send();
       for (const auto& [key, down] : edges) {
+#ifdef _WIN32
+        // Count only a forwarded physical press, after repeat suppression
+        // and key mapping. Window events already changed the Windows toggle.
+        if (down && key.key_value == kVkCapsLock && action.k.key_value == kVkCapsLock) {
+          if (keyboard_capturer_is_started_ && !keyboard_capturer_uses_window_events_)
+            props->caps_lock_.effective = !props->caps_lock_.effective;
+          else
+            props->caps_lock_.Resolve((GetKeyState(VK_CAPITAL) & 1) != 0, false);
+        }
+#endif
         mapped.k = {key.key_value, key.scan_code, key.extended, down ? key_down : key_up};
         send();
       }
@@ -265,39 +289,48 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
 
 #ifdef _WIN32
 namespace {
-bool StartSharedHostService(bool offer_repair, std::string& error) {
+bool StartSharedHostService(bool offer_repair, int language, std::string& error) {
+  error.clear();
   const auto service = platform::SiblingExecutablePath(L"crossdesk_service.exe");
   DWORD query_error = ERROR_SUCCESS;
   switch (QueryCrossDeskServiceRegistration(service.wstring(), &query_error)) {
     case ServiceRegistrationState::current:
       if (StartAndWaitForCrossDeskService()) return true;
-      error = "The CrossDesk service did not start or respond";
+      error = localization::windows_shared_service_start_failed[language];
       return false;
     case ServiceRegistrationState::query_failed:
-      error = "Cannot query the CrossDesk service registration (Windows error " +
-              std::to_string(query_error) + ")";
+      error = localization::windows_shared_service_query_failed[language];
+      if (const auto pos = error.find("{0}"); pos != std::string::npos)
+        error.replace(pos, 3, std::to_string(query_error));
       return false;
     case ServiceRegistrationState::not_installed:
     case ServiceRegistrationState::repair_required:
       break;
   }
   if (offer_repair && !service.empty()) {
-    const std::wstring prompt =
-        L"The shared device ID needs the Windows service from this folder. "
-        L"Register and restart the service using the following program?\n\n" +
-        service.wstring();
-    if (MessageBoxW(nullptr, prompt.c_str(), L"CrossDesk",
-                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES) {
+    const auto prompt = localization::WindowsText(localization::windows_shared_service_prompt[language]) +
+                        L"\n\n" + service.wstring();
+    const int choice = MessageBoxW(nullptr, prompt.c_str(), L"CrossDesk",
+                                   MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND);
+    if (choice == IDYES) {
       platform::SingleInstanceGuard command;
-      if (command.TryAcquire(platform::InstanceRole::kServiceCli, error) !=
-          platform::InstanceResult::kAcquired) {
-        if (error.empty()) error = "Another service configuration is in progress";
+      std::string diagnostic;
+      const auto result = command.TryAcquire(platform::InstanceRole::kServiceCli, diagnostic);
+      if (result != platform::InstanceResult::kAcquired) {
+        if (!diagnostic.empty()) LOG_ERROR("Cannot acquire service configuration lock: {}", diagnostic);
+        error = result == platform::InstanceResult::kAlreadyRunning
+                    ? localization::windows_shared_service_busy[language]
+                    : localization::windows_shared_service_lock_failed[language];
         return false;
       }
       if (RepairCrossDeskService(service.wstring())) return true;
+      error = localization::windows_shared_service_repair_failed[language];
+    } else if (choice == IDNO) {
+      error = localization::windows_shared_service_cancelled[language];
     }
   }
-  error = "Repair the service from this installation with CrossDesk.exe --service-repair";
+  if (!error.empty()) error += "\n";
+  error += localization::windows_shared_service_repair_hint[language] + "\nCrossDesk.exe --service-repair";
   return false;
 }
 }  // namespace
@@ -336,6 +369,7 @@ bool GuiRuntime::SetGuiAutostart(bool enabled, std::string& error) {
 }
 
 bool GuiRuntime::AttachExistingGuiIdentity(bool interactive, std::string& error) {
+  const int language = static_cast<int>(config_center_->GetLanguage());
   const auto cache = path_manager_->GetCachePath();
   const auto trusted = path_manager_->GetConfigPath() / "trusted-devices";
   std::unique_ptr<SharedHostIdentity> identity;
@@ -350,11 +384,13 @@ bool GuiRuntime::AttachExistingGuiIdentity(bool interactive, std::string& error)
       if (config_center_->ApplySharedHostConfig(identity->HostConfig(), &retryable, true) == 0) {
         break;
       }
-      error = retryable ? "Cannot save shared host configuration"
-                        : "Invalid shared host configuration";
+      error = retryable ? localization::windows_shared_config_save_failed[language]
+                        : localization::windows_shared_config_invalid[language];
     }
     if (!retryable || attempt == max_retries) {
       LOG_ERROR("Cannot load the machine identity: {}", error);
+      // AttachGui can return internal exceptions. Keep the details in the log.
+      if (!identity) error = localization::windows_shared_identity_load_failed[language];
       return false;
     }
     // Keep the GUI attached while retrying a config save. A process restart
@@ -374,7 +410,7 @@ bool GuiRuntime::AttachExistingGuiIdentity(bool interactive, std::string& error)
   }
   // Another owner holds the network lease, or unattended access is armed.
   // Never start a second registration if the frontend cannot attach.
-  if (!StartSharedHostService(interactive, error)) {
+  if (!StartSharedHostService(interactive, language, error)) {
     LOG_ERROR("Cannot attach to the shared host: {}", error);
     return false;
   }
@@ -477,6 +513,10 @@ bool GuiRuntime::UpdateNetworkTime() {
 }
 
 int GuiRuntime::CreateConnectionPeer() {
+#if defined(__linux__) && !defined(__OHOS__)
+  // The service still owns this device ID until the login viewers leave.
+  if (x11_desktop_) return 0;
+#endif
   if (!managed_host_frontend_ && server_switching_) return 0;
   // A managed GUI uses the service registration for its cloud endpoint.
   if (!managed_host_frontend_ && !IdConnectionsAllowed()) return 0;
@@ -713,7 +753,7 @@ int GuiRuntime::CreateConnectionPeer() {
     // An incoming connection snapshots the stream names as soon as signaling
     // starts. Register them before Init can deliver the first join.
     devices_.EnsureCaptureReady();
-    RegisterStreams(peer_, std::max<size_t>(1, devices_.display_info_list().size()));
+    RegisterStreams(peer_, std::max<size_t>(1, devices_.DisplayStreamCount()));
     MiniRtcAddDataStream(peer_, web_clipboard::kStream, true);
     MiniRtcSetDiagnosticDirectory(peer_, DiagnosticDirectory().c_str());
     const auto announcement_cache = path_manager_->GetCachePath() / "announcement_catalog";

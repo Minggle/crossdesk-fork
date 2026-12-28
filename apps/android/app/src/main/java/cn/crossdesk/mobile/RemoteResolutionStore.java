@@ -41,12 +41,30 @@ final class RemoteResolutionStore {
                 JSONObject value=values.getJSONObject(i);
                 Object identity=value.get("display_key");
                 if(!(identity instanceof String)||!validKey((String)identity)||!keys.add((String)identity))return new JSONArray();
-                result.put(preference((String)identity, RemoteDisplayResolutions.mode(value), RemoteDisplayResolutions.pixelSize(value)));
+                JSONObject item=preference((String)identity, RemoteDisplayResolutions.mode(value), RemoteDisplayResolutions.pixelSize(value));
+                if(value.optBoolean("follow"))item.put("follow",true);
+                result.put(item);
             }
             return result;
         } catch(Exception ignored) { return new JSONArray(); }
     }
-    synchronized void remember(String host,int port,String remote,RemoteDisplayResolutions.Display display) {
+    synchronized JSONArray fixed(String host,int port,String remote,java.util.Set<String> following) {
+        JSONArray saved=load(host,port,remote),fixed=new JSONArray();
+        for(int i=0;i<saved.length();i++) {
+            JSONObject entry=saved.optJSONObject(i);
+            if(entry.optBoolean("follow"))following.add(entry.optString("display_key"));
+            else fixed.put(entry);
+        }
+        return fixed;
+    }
+    int scale(String host, int port, String remote, RemoteDisplayResolutions.Display display) {
+        return remote.isEmpty() ? 0 : preferences.getInt(key(host, port, remote) + display.scaleKey, 0);
+    }
+    void rememberScale(String host, int port, String remote, RemoteDisplayResolutions.Display display) {
+        if (remote.isEmpty() || !display.scaleOptions.contains(display.scalePercent)) return;
+        preferences.edit().putInt(key(host, port, remote) + display.scaleKey, display.scalePercent).apply();
+    }
+    synchronized void remember(String host,int port,String remote,RemoteDisplayResolutions.Display display,boolean follow) {
         if(remote.isEmpty()||display==null)return;
         try {
             JSONArray saved=load(host,port,remote),updated=new JSONArray();
@@ -55,8 +73,14 @@ final class RemoteResolutionStore {
                 if(!display.key.equals(value.getString("display_key")))updated.put(value);
             }
             if(updated.length()>=32)updated.remove(0);
-            updated.put(preference(display.key, display.current, display.pixelSize));
-            preferences.edit().putString(key(host,port,remote),updated.toString()).apply();
+            JSONObject entry=preference(display.key, display.current, display.pixelSize);
+            if(follow)entry.put("follow",true);
+            updated.put(entry);
+            String device = key(host, port, remote);
+            SharedPreferences.Editor editor = preferences.edit().putString(device, updated.toString());
+            // A fixed macOS mode also selects the backing density.
+            if (!follow && display.pixelSize != null) editor.remove(device + ".dpi.physical." + display.key);
+            editor.apply();
         } catch(Exception error) { Log.w("CrossDesk","Could not save remote display resolution",error); }
     }
 }

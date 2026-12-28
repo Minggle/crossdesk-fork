@@ -1,4 +1,5 @@
 import SwiftUI
+import GameController
 import UIKit
 import UniformTypeIdentifiers
 
@@ -162,10 +163,12 @@ struct RemoteSessionView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.hasVerticalSystemBar) private var hasVerticalSystemBar
+    @Environment(\.displayScale) private var displayScale
     @StateObject private var mouseInput = RemoteMouseInput()
     @State private var draggedMouseBarCenter: CGPoint?
     @State private var gameActive = false
     @State private var showViewOnlyNotice = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editingGameControls = false
     @State private var surfaceFrame = CGRect.zero
     @State private var controlsFrame = CGRect.zero
@@ -207,6 +210,7 @@ struct RemoteSessionView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             GeometryReader { proxy in
+                let pixels = CGSize(width: proxy.size.width * displayScale, height: proxy.size.height * displayScale)
                 ZStack(alignment: .topLeading) {
                     if let videoRect = RemoteVideoGeometry.aspectFitRect(
                         containerSize: proxy.size,
@@ -268,7 +272,11 @@ struct RemoteSessionView: View {
                         pencilDoubleTap: {
                             if let shortcut = shortcutStore.pencilDoubleTap { session.sendShortcut(shortcut) }
                         },
-                        sendTouch: { session.bridge.sendTouch(contacts: $0, display: session.selectedDisplay) },
+                        sendTouch: { contacts in
+                            let release = contacts.count == 1 && contacts[0].count >= 4 && contacts[0][1].intValue == 2
+                            session.bridge.sendTouch(contacts: contacts, display: session.selectedDisplay,
+                                                     focusRequest: session.focusRequest(release: release && !keyboardInputVisible))
+                        },
                         fixedPicture: session.preferences.fixedPicture,
                         virtualMousePan: mouseLayout?.pan,
                         mouseBarFollowsPointer: mouseBarFollowsPointer,
@@ -281,7 +289,7 @@ struct RemoteSessionView: View {
                         move: { x, y in
                             mouseInput.position(x: x, y: y)
                             cursorPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
-                            session.bridge.sendPointer(x: x, y: y, action: .move)
+                            session.bridge.sendPointer(x: x, y: y, action: .move, focusRequest: 0)
                         },
                         leftDown: { x, y in
                             mouseInput.position(x: x, y: y)
@@ -307,8 +315,12 @@ struct RemoteSessionView: View {
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .clipped()
-                .onAppear { surfaceFrame = proxy.frame(in: .global) }
+                .onAppear {
+                    surfaceFrame = proxy.frame(in: .global)
+                    session.updateDisplayViewport(pixels)
+                }
                 .onValueChange(of: proxy.frame(in: .global)) { surfaceFrame = $0 }
+                .onValueChange(of: pixels) { session.updateDisplayViewport($0) }
             }
             // Remote pointer coordinates are measured from the left edge of the video.
             .environment(\.layoutDirection, .leftToRight)
@@ -338,7 +350,7 @@ struct RemoteSessionView: View {
                 transaction.disablesAnimations = true
             }
 
-            if !session.hasVideoFrame {
+            if !session.hasVideoFrame && !session.adjustingResolution {
                 VStack(spacing: 12) {
                     ProgressView()
                         .tint(.white)
@@ -389,6 +401,18 @@ struct RemoteSessionView: View {
             }
         }
         .overlay(alignment: .top) {
+            ZStack {
+                if session.adjustingResolution && !statusMenuVisible && !disconnectConfirmationVisible
+                    && !session.privacyScreen.unlockNotice && session.visiblePrivacyWarning.isEmpty
+                    && !session.windowsUnlockPrompt && session.windowsUnlockNotice == nil
+                    && session.remoteUpdateMessage == nil && scenePhase == .active {
+                    ResolutionProgress()
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: session.adjustingResolution)
+            .padding(.horizontal, 16).padding(.top, 12)
+            .allowsHitTesting(false)
             if showViewOnlyNotice && session.viewOnly {
                 Text("当前处于仅观看模式")
                     .font(.title3)
@@ -449,14 +473,15 @@ struct RemoteSessionView: View {
             mouseInput.send = { x, y, flag, wheel in
                 cursorPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
                 if flag == 1 || flag == 3 || flag == 5 { systemKeyboardContext.remoteFocusWillChange() }
+                if flag != 0 { session.cancelTextFocus() }
                 switch flag {
-                case 0: session.bridge.sendPointer(x: x, y: y, action: .move)
-                case 1: session.bridge.sendPointer(x: x, y: y, action: .leftDown)
-                case 2: session.bridge.sendPointer(x: x, y: y, action: .leftUp)
-                case 3: session.bridge.sendPointer(x: x, y: y, action: .rightDown)
-                case 4: session.bridge.sendPointer(x: x, y: y, action: .rightUp)
-                case 5: session.bridge.sendPointer(x: x, y: y, action: .middleDown)
-                case 6: session.bridge.sendPointer(x: x, y: y, action: .middleUp)
+                case 0: session.bridge.sendPointer(x: x, y: y, action: .move, focusRequest: 0)
+                case 1: session.bridge.sendPointer(x: x, y: y, action: .leftDown, focusRequest: 0)
+                case 2: session.bridge.sendPointer(x: x, y: y, action: .leftUp, focusRequest: session.focusRequest(release: !keyboardInputVisible))
+                case 3: session.bridge.sendPointer(x: x, y: y, action: .rightDown, focusRequest: 0)
+                case 4: session.bridge.sendPointer(x: x, y: y, action: .rightUp, focusRequest: 0)
+                case 5: session.bridge.sendPointer(x: x, y: y, action: .middleDown, focusRequest: 0)
+                case 6: session.bridge.sendPointer(x: x, y: y, action: .middleUp, focusRequest: 0)
                 case 7:
                     session.sendScroll(x: x, y: y, delta: RemoteScrollDelta(vertical: true, amount: wheel, precise: false))
                 default: break
@@ -470,6 +495,7 @@ struct RemoteSessionView: View {
             editingGameControls = false
             mouseInput.releaseAll()
             mouseInput.send = nil
+            session.cancelTextFocus()
             mouseInput.lastPrimaryInput = nil
             keyboardInputVisible = false
             // A full-screen picker temporarily covers the session. Keep the
@@ -513,10 +539,20 @@ struct RemoteSessionView: View {
             }
         }
         .onValueChange(of: scenePhase) { phase in
-            if phase != .active { mouseInput.releaseAll() }
+            if phase != .active { mouseInput.releaseAll(); session.cancelTextFocus() }
             if phase == .background { keyboardInputVisible = false }
         }
+        .onReceive(session.editableFieldTapped) { _ in
+            guard scenePhase == .active, !gameActive, !statusMenuVisible, !shortcutManagerVisible,
+                  !session.pictureInPicture.isRendering, !session.pictureInPicture.isPaused,
+                  !session.privacyScreen.unlockNotice, !session.windowsUnlockPrompt,
+                  !disconnectConfirmationVisible, fileSelection == nil,
+                  !keyboardInputVisible, GCKeyboard.coalesced == nil else { return }
+            keyboardMode = .system
+            keyboardInputVisible = true
+        }
         .onValueChange(of: keyboardInputVisible) { visible in
+            session.cancelTextFocus()
             keyboardViewport = visible ? .followInput(mouseInput.lastPrimaryInput) : .keepViewport
             if !visible {
                 animateSystemKeyboardPresentation = true
@@ -660,7 +696,8 @@ struct RemoteSessionView: View {
             let placement = session.preferences.statusOrbPlacement
             let dockedLeading = placement?.dockedLeading ?? false
             let restingOrbCenter = constrainedOrbCenter(
-                CGPoint(x: dockedLeading ? radius : containerSize.width - radius, y: placement?.y ?? 44),
+                CGPoint(x: dockedLeading ? radius : containerSize.width - radius,
+                        y: placement?.centerY(in: containerSize.height) ?? 44),
                 in: containerSize
             )
             let orbCenter = constrainedOrbCenter(restingOrbCenter, in: containerSize,
@@ -830,7 +867,7 @@ struct RemoteSessionView: View {
                 statusMenuVisible = false
                 let end = constrainedOrbCenter(center, in: size, translation: value.translation)
                 session.editSessionPreferences {
-                    $0.statusOrbPlacement = .init(dockedLeading: end.x < size.width / 2, y: end.y)
+                    $0.statusOrbPlacement = .init(dockedLeading: end.x < size.width / 2, y: end.y, height: size.height)
                 }
             }
     }
@@ -1006,7 +1043,7 @@ struct RemoteSessionView: View {
         // Global touch coordinates are physical, while SwiftUI mirrors placement in RTL.
         let dx = layoutDirection == .rightToLeft ? -translation.width : translation.width
         let horizontalMargin = min(Self.orbDiameter / 2, size.width / 2)
-        let verticalMargin = min(39, size.height / 2)
+        let verticalMargin = min(MobileSessionPreferences.OrbPlacement.margin, size.height / 2)
         return CGPoint(
             x: min(max(point.x + dx, horizontalMargin), size.width - horizontalMargin),
             y: min(max(point.y + translation.height, verticalMargin), size.height - verticalMargin)
@@ -1911,7 +1948,7 @@ private struct FloatingSessionMenu: View {
                 Toggle(NSLocalizedString("双向自动同步文本剪贴板", comment: ""),
                        isOn: Binding(get: { session.clipboardSyncEnabled }, set: session.setClipboardSync))
                     .font(.subheadline)
-                Text(NSLocalizedString("仅本次会话。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。", comment: ""))
+                Text(NSLocalizedString("默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。", comment: ""))
                     .font(.caption).foregroundStyle(MobileTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 TextField(NSLocalizedString("要发送到远端的文本", comment: ""), text: $clipboardDraft, axis: .vertical)
@@ -2020,10 +2057,12 @@ private struct FloatingSessionMenu: View {
                                     Text(name)
                                 }
                             }
+                            .disabled(!session.canSelectDisplay(index))
                         }
                     } label: {
                         FloatingControlLabel(title: NSLocalizedString("显示器", comment: ""), icon: Image(systemName: "display"))
                     }
+                    .disabled(session.displayFixed)
                     .buttonStyle(.plain)
 
                     FloatingControlButton(title: NSLocalizedString("画面设置", comment: ""), symbol: "slider.horizontal.3") {
@@ -2034,8 +2073,8 @@ private struct FloatingSessionMenu: View {
                         session.editSessionPreferences { $0.autoRotate.toggle() }
                     }
                     FloatingControlButton(
-                        title: session.audioEnabled ? NSLocalizedString("声音", comment: "") : NSLocalizedString("静音", comment: ""),
-                        symbol: session.audioEnabled ? "speaker.wave.2" : "speaker.slash",
+                        title: session.preferences.audioEnabled ? NSLocalizedString("声音", comment: "") : NSLocalizedString("静音", comment: ""),
+                        symbol: session.preferences.audioEnabled ? "speaker.wave.2" : "speaker.slash",
                         action: session.toggleAudio
                     )
                     if !session.viewOnly && session.supportsMicrophone {
@@ -2614,14 +2653,72 @@ private struct FloatingNetworkStatistics: View {
     }
 }
 
+private struct ResolutionProgress: View {
+    private var label: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small).tint(.secondary).accessibilityHidden(true)
+            Text(NSLocalizedString("屏幕尺寸自适应调整中", comment: ""))
+                .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 18).padding(.vertical, 11)
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
+    }
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            label.glassEffect(.regular, in: Capsule())
+        } else {
+            label.background(.regularMaterial, in: Capsule())
+                .shadow(color: .black.opacity(0.14), radius: 10, y: 3)
+        }
+    }
+}
+
+private struct DisplayScaleSlider: View {
+    let options: [Int]
+    let percent: Int
+    let commit: (Int) -> Void
+    @State private var preview: Int?
+
+    var body: some View {
+        let index = options.firstIndex(of: preview ?? percent) ?? 0
+        HStack(spacing: 10) {
+            Text("DPI").foregroundStyle(MobileTheme.secondary).accessibilityHidden(true)
+            Slider(value: Binding(get: { Double(index) }, set: { value in
+                let next = Int(value.rounded())
+                if options.indices.contains(next) { preview = options[next] }
+            }),
+                   in: 0...Double(options.count - 1), step: 1) { editing in
+                if !editing, let preview {
+                    self.preview = nil
+                    commit(preview)
+                }
+            }
+            .accessibilityLabel("DPI")
+            .accessibilityValue(Text(verbatim: "\(options[index])%"))
+            .accessibilityAdjustableAction { direction in
+                let next = index + (direction == .increment ? 1 : -1)
+                if options.indices.contains(next) { commit(options[next]) }
+            }
+            Text(verbatim: "\(options[index])%").monospacedDigit().accessibilityHidden(true)
+        }
+        .font(.caption)
+    }
+}
+
 private struct FloatingVideoSettings: View {
     @ObservedObject var session: RemoteSessionModel
     @State private var showingResolutions = false
 
     var body: some View {
         let display = session.displayResolutions.display(session.selectedDisplay)
-        let canChooseResolution = !session.viewOnly && session.isConnected && !session.displayResolutions.pending
-            && !session.privacyScreen.unlockNotice && display?.modes.isEmpty == false
+        let request = session.displayResolutions.requested
+        let pendingScale = request?.display_id == session.selectedDisplay ? request?.scale_percent : nil
+        let canAdjust = !session.viewOnly && session.isConnected && !session.displayResolutions.pending
+            && !session.privacyScreen.unlockNotice && session.privacyScreen.userDesktop
+        let canChooseResolution = canAdjust && display?.modes.isEmpty == false
 
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
@@ -2640,7 +2737,27 @@ private struct FloatingVideoSettings: View {
                     .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
                 }
                 .disabled(!canChooseResolution)
-                if session.displayResolutions.pending {
+                if let display, !display.modes.isEmpty {
+                    Toggle(isOn: Binding(
+                        get: { session.displayResolutions.following.contains(display.display_key) },
+                        set: { session.updateDisplayResolution(for: display, follow: $0) }
+                    )) {
+                        Text(NSLocalizedString("跟随本机屏幕", comment: "")).font(.subheadline)
+                    }
+                    .padding(.leading, 12)
+                    .disabled(!canChooseResolution)
+                }
+                if session.adjustingResolution {
+                    ResolutionProgress()
+                }
+                if let display, !display.scaleOptions.isEmpty {
+                    DisplayScaleSlider(options: display.scaleOptions, percent: pendingScale ?? display.scalePercent) {
+                        session.updateDisplayScale($0, for: display)
+                    }
+                    .id(display.scaleKey)
+                    .disabled(!canAdjust)
+                }
+                if pendingScale != nil {
                     Text(NSLocalizedString("等待电脑端确认…", comment: "")).font(.caption).foregroundStyle(MobileTheme.secondary)
                 } else if session.displayResolutions.failed {
                     Text(NSLocalizedString("调整失败，请重试。", comment: "")).font(.caption).foregroundStyle(MobileTheme.secondary)
@@ -2667,7 +2784,7 @@ private struct FloatingVideoSettings: View {
         .sheet(isPresented: $showingResolutions) {
             if let display {
                 DisplayResolutionList(display: display) { mode in
-                    session.updateDisplayResolution(mode, displayID: display.display_id, displayKey: display.display_key)
+                    session.updateDisplayResolution(for: display, follow: false, mode: mode)
                 }
             }
         }
@@ -2699,20 +2816,21 @@ private struct DisplayResolutionList: View {
     var body: some View {
         let modes = Set(display.modes).sorted { ($0.width, $0.height) > ($1.width, $1.height) }
         NavigationStack {
-            List(modes, id: \.self) { mode in
-                Button {
-                    select(mode)
-                    dismiss()
-                } label: {
-                    HStack {
-                        Text(mode.label).foregroundStyle(.primary)
-                        Spacer()
-                        if mode == display.current {
-                            Image(systemName: "checkmark").accessibilityHidden(true)
+            List {
+                ForEach(modes, id: \.self) { mode in
+                    let selected = mode == display.current
+                    Button {
+                        select(mode)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text(mode.label).foregroundStyle(.primary)
+                            Spacer()
+                            if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
                         }
                     }
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .accessibilityAddTraits(mode == display.current ? .isSelected : [])
             }
             .navigationTitle(NSLocalizedString("被控端分辨率", comment: ""))
             .navigationBarTitleDisplayMode(.inline)

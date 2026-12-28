@@ -72,8 +72,9 @@ struct ScreenCapturerX11::SharedImage {
   }
 };
 
-ScreenCapturerX11::ScreenCapturerX11()
-    : wake_fd_(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {}
+ScreenCapturerX11::ScreenCapturerX11(size_t reserve_outputs_up_to)
+    : wake_fd_(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)),
+      reserve_outputs_up_to_(reserve_outputs_up_to) {}
 
 ScreenCapturerX11::~ScreenCapturerX11() {
   Destroy();
@@ -285,36 +286,38 @@ bool ScreenCapturerX11::ConsumeDisplayEvents() {
 }
 
 bool ScreenCapturerX11::HandleDisplayEvents() {
-  const bool changed = ConsumeDisplayEvents();
+  const auto follow = FollowOutput();
+  const bool changed = ConsumeDisplayEvents() || follow != observed_follow_output_;
+  observed_follow_output_ = follow;
   const auto now = std::chrono::steady_clock::now();
   // A driver can announce a mode transition before its new CRTC is usable,
   // without sending another event when it settles. Retry even while paused.
-  if (changed || ((displays_need_refresh_ || capture_error_count_ > 0) &&
-                  now >= next_display_refresh_)) {
-    // Some drivers never update their cache after a missed hotplug event.
-    // Escalate a persistent recovery to a hardware probe at most twice a minute.
-    const bool probe = changed || now >= next_recovery_probe_;
-    if (probe) next_recovery_probe_ = now + std::chrono::seconds(30);
-    const bool recovering = displays_need_refresh_;
-    RefreshDisplays({}, probe);
-    if (changed || (recovering && !displays_need_refresh_)) ++display_generation_;
-    if (capture_error_count_ > 0) {
-      std::lock_guard lock(display_info_mutex_);
-      const int index = monitor_index_;
-      if (index >= 0 && index < static_cast<int>(display_info_list_.size())) {
-        const auto& selected = display_info_list_[index];
-        // Only a newly usable rectangle may bypass a failed frame's deadline.
-        return selected.width > 1 && selected.height > 1 &&
-               (selected.left != left_ || selected.top != top_ ||
-                (selected.width & ~1) != width_ || (selected.height & ~1) != height_);
-      }
-    }
-  }
-  return false;
+  const bool retry = (displays_need_refresh_ || capture_error_count_ > 0) &&
+                     now >= next_display_refresh_;
+  if (!changed && !retry) return false;
+
+  // Limit hardware probes during persistent recovery to twice a minute.
+  const bool probe = changed || now >= next_recovery_probe_;
+  if (probe) next_recovery_probe_ = now + std::chrono::seconds(30);
+  const auto before = changed ? std::vector<DisplayInfo>{} : GetDisplayInfoList();
+  RefreshDisplays({}, probe);
+
+  // An output may recover silently while another still needs a retry.
+  std::lock_guard lock(display_info_mutex_);
+  if (changed || before != display_info_list_) ++display_generation_;
+  const int index = monitor_index_;
+  if (!capture_error_count_ || index < 0 || size_t(index) >= display_info_list_.size())
+    return false;
+  // Only a newly usable rectangle may bypass a failed frame's deadline.
+  const auto& selected = display_info_list_[index];
+  return selected.width > 1 && selected.height > 1 &&
+         (selected.left != left_ || selected.top != top_ ||
+          (selected.width & ~1) != width_ || (selected.height & ~1) != height_);
 }
 
 bool ScreenCapturerX11::RefreshDisplays(const AcceptLayout& accept, bool probe_outputs) {
   if (accept && (running_ || !display_)) return false;
+  redirected_output_ = 0;
   next_display_refresh_ =
       std::chrono::steady_clock::now() + std::chrono::seconds(1);
   displays_need_refresh_ = true;
@@ -338,6 +341,8 @@ bool ScreenCapturerX11::RefreshDisplays(const AcceptLayout& accept, bool probe_o
   // A failed query is not evidence that every output was disconnected.
   if (randr_event_base_ >= 0 && !resources) return false;
   bool query_failed = false;
+  std::vector<DisplayInfo> inactive;
+  const bool reserve = reserve_outputs_up_to_ && !running_ && !accept;
   if (resources) {
     const auto primary = XRRGetOutputPrimary(display_, root_);
     for (int i = 0; i < resources->noutput; ++i) {
@@ -347,6 +352,7 @@ bool ScreenCapturerX11::RefreshDisplays(const AcceptLayout& accept, bool probe_o
         query_failed = true;
         continue;
       }
+      const auto before = latest.size();
       if (output->connection == RR_Connected && output->crtc) {
         auto* crtc = XRRGetCrtcInfo(display_, resources, output->crtc);
         if (crtc) {
@@ -364,6 +370,12 @@ bool ScreenCapturerX11::RefreshDisplays(const AcceptLayout& accept, bool probe_o
           query_failed = true;
         }
       }
+      if (reserve && output->connection == RR_Connected && latest.size() == before &&
+          inactive.size() < reserve_outputs_up_to_) {
+        inactive.emplace_back(reinterpret_cast<void*>(id),
+                              std::string(output->name, output->nameLen),
+                              id == primary, 0, 0, 0, 0);
+      }
       XRRFreeOutputInfo(output);
     }
     XRRFreeScreenResources(resources);
@@ -373,18 +385,45 @@ bool ScreenCapturerX11::RefreshDisplays(const AcceptLayout& accept, bool probe_o
   std::lock_guard lock(display_info_mutex_);
   if (accept || display_info_list_.empty()) {
     if (latest.empty()) {
+      // RandR is still applying the desktop layout. Retry the initial
+      // probe instead of binding a virtual root to a physical output.
+      if (require_output_ || !inactive.empty()) return false;
       latest.emplace_back(nullptr, "Virtual Display", true, 0, 0,
                           attr.width & ~1, attr.height & ~1);
     }
+    // Append inactive connectors after the active screens. The normal
+    // XID/name matching below can then wake them without renumbering slots.
+    for (const auto& output : inactive) {
+      if (latest.size() >= reserve_outputs_up_to_) break;
+      latest.push_back(output);
+    }
     if (accept && !accept(latest)) return false;
+    if (!inactive.empty()) displays_need_refresh_ = true;
     display_info_list_ = std::move(latest);
     if (accept) monitor_index_ = initial_monitor_index_ = 0;
     return true;
   }
+  const auto target = FollowOutput();
+  if (target && display_info_list_.size() == 1) {
+    auto& slot = display_info_list_.front();
+    if (require_output_ || latest.size() != 1 ||
+        reinterpret_cast<uintptr_t>(latest.front().handle) != target) {
+      MarkOutputUnavailable(slot);
+      displays_need_refresh_ = true;
+      return true;
+    }
+    // Keep the physical identity for stream registration and preferences.
+    redirected_output_ = target;
+    auto& redirected = latest.front();
+    redirected.handle = slot.handle;
+    redirected.name = slot.name;
+  }
   // Keep stream slots stable across mode changes and unplug/replug. Newly
   // attached outputs need peer stream registration before they can be used.
+  const auto selected = static_cast<size_t>(monitor_index_.load());
   bool root_fallback = false;
-  for (auto& existing : display_info_list_) {
+  for (size_t i = 0; i < display_info_list_.size(); ++i) {
+    auto& existing = display_info_list_[i];
     if (!existing.handle) {
       existing.right = existing.width = attr.width & ~1;
       existing.bottom = existing.height = attr.height & ~1;
@@ -398,11 +437,9 @@ bool ScreenCapturerX11::RefreshDisplays(const AcceptLayout& accept, bool probe_o
       existing = *found;
     } else {
       displays_need_refresh_ = true;
-      if (display_info_list_.size() == 1 && latest.empty()) {
-        // With no active outputs, X11 can still provide a virtual root
-        // desktop. Preserve the output identity so waking it restores the
-        // same stream slot and mouse geometry. Never substitute another
-        // active screen for a missing screen in a multi-monitor session.
+      if (latest.empty() && !target && !require_output_ && i == selected) {
+        // Only the selected stream can use the root when every output is
+        // gone. Keep each connector's identity for reattachment and input.
         existing.left = existing.top = 0;
         existing.right = existing.width = attr.width & ~1;
         existing.bottom = existing.height = attr.height & ~1;
@@ -546,8 +583,10 @@ void ScreenCapturerX11::OnFrame() {
 
   if (callback_) {
     const std::string stream_id = MakeDisplayStreamId(monitor_index);
+    frame_output_ = redirected_output_;
     callback_(nv12_.data(), static_cast<int>(nv12_.size()), width_, height_,
               stream_id.c_str(), nullptr);
+    frame_output_ = 0;
   }
 }
 

@@ -2,7 +2,7 @@ import { UiTheme } from "ui_theme.slint";
 import { SurfaceSeparator, FlatSurface, UiSurface } from "ui_surface.slint";
 import { UiRadius } from "ui_radius.slint";
 import { GalleryStrings } from "device_strings.slint";
-import { RemoteCursor, AdjustedPointer, StreamCursorSprite, HostCursorPosition } from "remote_cursor.slint";
+import { RemoteCursor, AdjustedPointer, StreamCursorSprite, HostCursorPosition, CursorDisplaySize } from "remote_cursor.slint";
 import { DeviceCardActions, DeviceCardStyle } from "device_card_actions.slint";
 import { GalleryMenuButton } from "gallery_menu_button.slint";
 import { GroupFilter } from "group_filter.slint";
@@ -33,6 +33,7 @@ export struct GalleryTile {
     status: string,
     connected: bool,
     online: bool,
+    view-only: bool,
     presence-known: bool,
     stale: bool,
     selected: bool,
@@ -42,6 +43,7 @@ export struct GalleryTile {
     cursor-shape: int,
     cursor-image: image,
     cursor-scale: float,
+    cursor-display: CursorDisplaySize,
     cursor-hotspot-x: int,
     cursor-hotspot-y: int,
 }
@@ -63,6 +65,7 @@ component GalleryFrame inherits Rectangle {
         pointer-scale: clamp(self.height / 300px, 0.5, 1);
         shape: root.device.cursor-shape; bitmap: root.device.cursor-image;
         bitmap-scale: root.device.cursor-scale;
+        cursor-display: root.device.cursor-display;
         hotspot-x: root.device.cursor-hotspot-x; hotspot-y: root.device.cursor-hotspot-y;
     }
 }
@@ -393,11 +396,13 @@ export component GalleryView inherits Rectangle {
                 items: [
                     {label: root.selected-audio-muted ? GalleryStrings.texts[160] : GalleryStrings.texts[161], enabled: root.selected-audio-available},
                     {label: GalleryStrings.texts[162], enabled: root.selected-count > 0},
+                    {label: GalleryStrings.texts[313], enabled: root.selected-count > 0},
                 ];
                 opened => { root.device-tooltip-id = ""; root.action("release", ""); }
                 selected(index) => {
                     if index == 0 { root.action(root.selected-audio-muted ? "unmute" : "mute", ""); }
-                    else { root.confirm-action("file", GalleryStrings.texts[162]); }
+                    else if index == 1 { root.confirm-action("file", GalleryStrings.texts[162]); }
+                    else { root.action("power-selection", ""); }
                 }
             }
         }
@@ -536,7 +541,7 @@ export component GalleryView inherits Rectangle {
                 }
             }
             Text {
-                visible: !root.simplified; x: 9px; y: parent.height - 30px;
+                visible: !root.simplified && self.width >= 24px; x: 9px; y: parent.height - 30px;
                 width: parent.width - self.x - (tile-touch.has-hover && !root.batch ? DeviceCardStyle.toolbar-width + 12px : root.batch ? 35px : 9px);
                 height: 24px; text: tile.name; color: tile.online ? UiTheme.primary-text(#24272d) : DeviceCardStyle.offline-text; font-size: 12px; overflow: elide; vertical-alignment: center;
             }
@@ -572,10 +577,13 @@ export component GalleryView inherits Rectangle {
                     x: parent.width - self.width; y: parent.height - 23px;
                     remove-label: GalleryStrings.texts[168];
                     connected: tile.connected;
+                    view-only: tile.view-only;
+                    transfer-files => { root.action("file-manager", tile.id); }
                     edit-alias => { root.action("release", ""); root.edit-alias(tile.id, tile.name); }
                     edit-groups => { root.edit-groups(tile.id, tile.name, tile.endpoint); }
                     remove-device => { root.action("release", ""); root.remove-device(tile.id); }
                     connect-device => { root.action("connect", tile.id); }
+                    power => { root.action("power", tile.id); }
                     disconnect-device => { root.action("disconnect", tile.id); }
                 }
             }
@@ -668,9 +676,7 @@ export component GalleryView inherits Rectangle {
                     focus-lost => { if root.controlling { root.action("input-focus", "lost"); } }
                     key-pressed(event) => {
                         if root.controlling && !root.input-suspended {
-                            if event.text == Key.Escape && event.modifiers.shift && (event.modifiers.control || event.modifiers.meta) {
-                                root.action("release", "");
-                            } else { root.key-input(event.text, true, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta); }
+                            root.key-input(event.text, true, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
                         }
                         accept
                     }

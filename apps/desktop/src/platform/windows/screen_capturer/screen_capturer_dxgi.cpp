@@ -21,7 +21,7 @@
 #include "rd_log.h"
 #include "windows_thread_dpi.h"
 #include "../privacy/privacy_display_off.h"
-#include "../virtual_display/usbmmidd_virtual_display.h"
+#include "../virtual_display/vdd_display.h"
 
 namespace crossdesk {
 
@@ -352,15 +352,7 @@ bool ScreenCapturerDxgi::CreateDuplicationForMonitor(int monitor_index) {
   const bool has_output_desc =
       SUCCEEDED(outputs_[monitor_index]->GetDesc(&output_desc));
   software_cursor_output_ =
-      has_output_desc && IsUsbmmiddDisplayDevice(output_desc.DeviceName);
-  // NVIDIA can fault in a D3D11 fence wait after the first successful
-  // duplication of the isolated IDD. Select GDI before creating that device.
-  if (software_cursor_output_ && adapter_desc.VendorId == 0x10de &&
-      GetWindowsPrivacyOutputState() == PrivacyOutputState::isolated) {
-    LOG_INFO("DXGI: requesting GDI for the NVIDIA privacy display");
-    requested_fallback_ = ScreenCaptureMethod::Gdi;
-    return false;
-  }
+      has_output_desc && IsVddDisplayDevice(output_desc.DeviceName);
 
   UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 #ifdef _DEBUG
@@ -646,6 +638,14 @@ void ScreenCapturerDxgi::CaptureLoop() {
     retrying = false;
     return true;
   };
+  const auto queue_cached_desktop = [&](bool cursor_refresh) {
+    if (!QueueReadback(gpu_frames_->CleanDesktop(), cached_cursor.already_embedded,
+                       cursor_refresh))
+      return false;
+    cached_gpu.Reset();
+    cached_frame_valid = false;
+    return true;
+  };
   auto cursor_revision = SharedDxgiCursorState().CursorVisibilityRevision();
   while (running_) {
     ApplyMonitorSwitch();
@@ -739,6 +739,22 @@ void ScreenCapturerDxgi::CaptureLoop() {
               ? ReadHdrWhiteScale(outputs_[selected].Get()) : 0;
       const bool was_hdr = lost_output ? lost_output->hdr : hdr_white_scale_ > 0;
       const bool hdr_changed = was_hdr != (white_scale > 0);
+      // A static desktop may never present again after DuplicateOutput.
+      // On a healthy, unchanged output keep the pending/valid CPU frame or
+      // queue the last clean BGRA image before retiring the NV12 pool.
+      const bool same_desktop = duplication_ && !changed && !refresh &&
+                                white_scale == hdr_white_scale_;
+      if (recover_frames && SUCCEEDED(device_status) && same_desktop &&
+          (pending_readbacks_ || (cached_frame_valid && cached_monitor == selected)) &&
+          (!cached_gpu || queue_cached_desktop(false))) {
+        cpu_readback_monitors_.insert(selected);
+        gpu_frames_.reset();
+        wmf_demand_.Reset();
+        final_refresh_pending = true;
+        LOG_WARN("DXGI: switching output {} to CPU readback without rebuilding", selected);
+        if (callback_) callback_(nullptr, ScreenCapturer::kBackendReset, 0, 0, "", nullptr);
+        continue;
+      }
       if (changed || refresh || hdr_changed || recover_frames ||
           (!duplication_ && RequestedFallback() == ScreenCaptureMethod::Auto)) {
         cached_frame_valid = false;
@@ -796,7 +812,7 @@ void ScreenCapturerDxgi::CaptureLoop() {
     };
     const auto publish = [&](const FrameCursor& cursor, bool embedded, bool changed) {
       if (last_logged_cursor_embedding_ != static_cast<int>(embedded)) {
-        LOG_DEBUG("DXGI cursor: monitor={} usbmmidd={} mouse_update={} "
+        LOG_DEBUG("DXGI cursor: monitor={} VDD={} mouse_update={} "
                   "separate_pointer_visible={} pointer_shape_bytes={} "
                   "compose_cursor={} embedded={}",
                   frame_monitor, software_cursor_output_, frame_info.LastMouseUpdateTime.QuadPart,
@@ -862,11 +878,7 @@ void ScreenCapturerDxgi::CaptureLoop() {
       if (!redraw && !refresh_pointer && !need_cpu && std::chrono::steady_clock::now() - last_delivery < interval)
         return false;
       if (cached_gpu && ((redraw && cursor.draw) || need_cpu)) {
-        if (!QueueReadback(gpu_frames_->CleanDesktop(), cached_cursor.already_embedded,
-                           redraw || refresh_pointer)) return false;
-        cached_gpu.Reset();
-        cached_frame_valid = false;
-        return drain_readback();
+        return queue_cached_desktop(redraw || refresh_pointer) && drain_readback();
       }
       bool embedded = cached_cursor_embedded;
       if (!cached_gpu && (redraw || (cursor.draw && !embedded))) {

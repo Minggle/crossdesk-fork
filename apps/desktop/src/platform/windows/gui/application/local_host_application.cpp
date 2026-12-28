@@ -65,6 +65,25 @@ bool GuiRuntime::SendLocalHostCommand(Json message) {
   return local_host_ && local_host_->Send(message);
 }
 
+// A mirrored session's capture owner must create the resizable output. Use
+// the existing admission epoch and fall back to local isolation on old hosts.
+bool GuiRuntime::RequestHostPrivacyDisplay(const std::string& owner) {
+  if (!local_host_status_.values.value("shared_privacy_output", false)) return false;
+  const auto now = GetTickCount64();
+  if (privacy_output_request_) return now - privacy_output_request_ < 3000;
+  uint64_t epoch;
+  {
+    std::lock_guard lock(local_host_state_mutex_);
+    const auto it = mirrored_controllers_.find(owner);
+    if (it == mirrored_controllers_.end()) return false;
+    epoch = it->second;
+  }
+  if (!SendLocalHostCommand({{"op", "privacy_output"}, {"request", now},
+                             {"id", owner}, {"epoch", epoch}})) return false;
+  privacy_output_request_ = now;
+  return true;
+}
+
 void GuiRuntime::SendLocalHostHello() {
   bool lan_controller;
   {
@@ -72,11 +91,13 @@ void GuiRuntime::SendLocalHostHello() {
     lan_controller = !lan_controllers_.empty();
   }
   const bool clipboard_sync = clipboard_.SyncEnabled();
-  if (local_host_->Send({{"op", "hello"}, {"rtc_endpoint", kRtcEndpointVersion},
+  Json hello{{"op", "hello"}, {"rtc_endpoint", kRtcEndpointVersion},
           {"lan_controller", lan_controller}, {"clipboard_sync", clipboard_sync},
           {"privacy_on_connect", config_center_->IsEnablePrivacyScreen()},
           {"privacy_display_off", config_center_->GetPrivacyScreenMode() == PrivacyScreenMode::display_off},
-          {"privacy_requested", privacy_.Requested() || config_center_->IsEnablePrivacyScreen()}})) {
+          {"privacy_requested", privacy_.Requested() || config_center_->IsEnablePrivacyScreen()}};
+  wake_.Offer(hello);
+  if (local_host_->Send(hello)) {
     reported_lan_controller_ = lan_controller;
     reported_clipboard_sync_ = clipboard_sync;
   }
@@ -101,6 +122,7 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
       action.contains("audio_capture") && action.at("audio_capture").is_boolean();
   uint64_t epoch = 0;
   int64_t connected_at = 0;
+  bool files_only = false;
   {
     std::lock_guard lock(local_host_state_mutex_);
     const auto found = local_controller_info_.find(id);
@@ -118,6 +140,7 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
     }
     epoch = found->second.at("epoch");
     connected_at = found->second.value("connected_at", int64_t{0});
+    files_only = found->second.value("files_only", false);
     if (host_info) found->second["host_info"] = action;
     if (preview) found->second["preview"] = action;
   }
@@ -126,7 +149,7 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
     // IPC uses the native label; the Web alias belongs to the SCTP boundary.
     const auto& forwarded_stream = stream == kWebControlStream ? control_data_label_ : stream;
     if (!local_host_->Send({{"op", "data"}, {"id", id}, {"epoch", epoch},
-        {"connected_at", connected_at}, {"stream", forwarded_stream},
+        {"connected_at", connected_at}, {"files_only", files_only}, {"stream", forwarded_stream},
         {"bytes", Json::binary(std::vector<uint8_t>(data, data + size))}})) {
       if (auto failure = RelayFailure(stream, data, size)) {
         const auto& [label, response] = *failure;
@@ -137,6 +160,7 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
           "Cannot forward user-session data on {}; reconnecting local frontend",
           stream);
       local_gui_ready_ = false;
+      wake_.UseFrontendOffer({});
       // Reset the mirrored sessions so an incomplete reliable stream fails
       // explicitly. Never fall through to file/clipboard handling as SYSTEM.
       local_host_->Reconnect();
@@ -145,10 +169,45 @@ bool GuiRuntime::ForwardUserSessionData(const std::string& id,
   return user_stream || user_control;
 }
 
+bool GuiRuntime::ManagedPowerReady() const {
+  const auto& snapshot = local_host_status_;
+  const auto& status = snapshot.values;
+  return managed_host_frontend_ && local_host_ && local_host_->Connected() &&
+         power_pipe_generation_ == local_host_->Generation() &&
+         local_status_deadline_ > GetTickCount64() &&
+         status.value("power_supported", false) && !status.value("server_switching", true) &&
+         !status.value("update_maintenance", true) && !status.value("password_pending", true) &&
+         !snapshot.config_dirty && !snapshot.trusted_dirty && !snapshot.identity_dirty &&
+         !snapshot.controllers_dirty && pending_local_config_.is_null() &&
+         status.value("server_key", "") == config_center_->ActiveServer().Key();
+}
+
+void GuiRuntime::SyncManagedPower() {
+  // Reset on IPC replacement as well as on a fresh login to the same server.
+  const auto& status = local_host_status_.values;
+  const auto pipe = local_host_ && local_host_->Connected() && !status.empty()
+                        ? local_host_->Generation() : uint64_t{};
+  const auto epoch = status.value("power_epoch", uint64_t{});
+  auto channel = status.value("online", false) ? status.value("power_channel", "") : std::string{};
+  if (pipe == power_pipe_generation_ && epoch == power_host_epoch_ && channel == power_host_channel_)
+    return;
+  power_pipe_generation_ = pipe;
+  power_host_epoch_ = epoch;
+  power_host_channel_ = std::move(channel);
+  power_.Registered(power_host_channel_);
+}
+
+bool GuiRuntime::SendManagedPower(const Json& message) {
+  if (!ManagedPowerReady() || !IdConnectionsAllowed() || !signal_connected_ ||
+      !power::Hex(power_host_channel_)) return false;
+  return local_host_->Send({{"op", "power_signal"}, {"epoch", power_host_epoch_},
+                            {"message", message.dump()}}, power_pipe_generation_);
+}
+
 void GuiRuntime::PublishLocalHostStatus() {
   if (!local_host_ || !local_gui_ready_) return;
   Json controllers = Json::object();
-  for (const auto& id : ConnectedControllers()) {
+  for (const auto& id : ConnectedControllers(nullptr, true)) {
     if (!IsAuthorizedController(id)) continue;
     Json info;
     {
@@ -178,10 +237,15 @@ void GuiRuntime::PublishLocalHostStatus() {
       {"capture", screen_capturer_is_started_ && host_capture_tick_ != 0 &&
                   SDL_GetTicks() - host_capture_tick_.load() < 2000},
       {"privacy_virtual_frame", privacy_.DisplayOffFrameTime()},
+      {"shared_privacy_output", true},
       {"cursor_owned", devices_.OwnsNativeCursor()},
       {"password_pending", password_pending || settings_.HasPendingPasswordChange()}, {"identity_rejected", CanRegisterDevice()}};
   // Read the lock before checking the routes. Once locked, new ID and LAN
   // sessions cannot enter the service while the GUI exits for installation.
+  const auto [power_epoch, channel] = power_.Registration();
+  status["power_supported"] = power_endpoint_.load();
+  status["power_epoch"] = power_epoch;
+  status["power_channel"] = channel;
   status["update_maintenance"] = UpdateMaintenanceActive();
   status["update_idle"] = !HasActiveSession() && !password_pending && !server_switching_;
   // Settings/trust mutations invalidate this profile; reattachment sends a
@@ -269,7 +333,7 @@ void GuiApplication::TickLocalHost() {
     local_controller_info_.erase(id);
   };
   const auto ensure_mirror = [this, &remove_mirror](
-      const std::string& id, uint64_t epoch, int64_t connected_at) {
+      const std::string& id, uint64_t epoch, int64_t connected_at, bool files_only) {
     if (!UsesHostMirror(id) || config_center_->IsIpDirectOnly() || !peer_ || !peer_events_ ||
         !epoch || id.empty() || id.size() > 128) return false;
     uint64_t existing = 0;
@@ -294,6 +358,10 @@ void GuiApplication::TickLocalHost() {
     {
       std::lock_guard lock(local_host_state_mutex_);
       mirrored_controllers_[id] = epoch;
+    }
+    if (files_only) {
+      std::unique_lock lock(connection_status_mutex_);
+      file_controllers_.insert(id);
     }
     peer_events_->ApplyConnectionStatus(MiniRtcConnectionConnected, id, connected_at);
     return true;
@@ -354,10 +422,12 @@ void GuiApplication::TickLocalHost() {
             (managed_host_frontend_ || server_switch_.request))
           FinishServerSwitch(SwitchState::Failed);
         local_host_status_.Reset();
+        if (managed_host_frontend_) SyncManagedPower();
         local_host_profile_dirty_ = true;
       }
       if (unattended_host_) {
         if (op == "attached" || op == "hello" || op == "detached") {
+          wake_.UseFrontendOffer(op == "hello" ? message : Json{});
           frontend_clipboard_sync_ = op == "hello" && message.value("clipboard_sync", false);
           local_gui_ready_ = op != "detached";
           // Wait for the frontend to report whether it already owns a LAN session.
@@ -414,7 +484,7 @@ void GuiApplication::TickLocalHost() {
           }
           continue;
         }
-        if (op == "data" || op == "audio" || op == "disconnect") {
+        if (op == "data" || op == "audio" || op == "disconnect" || op == "privacy_output") {
           const auto id = message.at("id").get<std::string>();
           if (!IsAuthorizedController(id)) continue;
           {
@@ -424,6 +494,12 @@ void GuiApplication::TickLocalHost() {
                 message.at("epoch") != found->second.at("epoch")) continue;
           }
           if (op == "disconnect") { CloseServerController(id); continue; }
+          if (op == "privacy_output") {
+            const bool shared = frontend_preparing_display_off_ && PreparePrivacyDisplay(id);
+            local_host_->Send({{"op", "privacy_output"}, {"request", message.at("request")},
+                               {"shared", shared}});
+            continue;
+          }
           const auto& bytes = message.at("bytes").get_binary();
           const auto stream = message.at("stream").get<std::string>();
           if (bytes.empty()) continue;
@@ -502,6 +578,19 @@ void GuiApplication::TickLocalHost() {
               }
             }
           }
+        } else if (op == "power_signal") {
+          // GUI frames can only travel out to the registration server. Never
+          // feed an IPC request to the local privileged command handler.
+          const auto [epoch, channel] = power_.Registration();
+          if (!power_endpoint_ || !trusted_devices_ || !local_gui_ready_ ||
+              !local_host_->Connected() || generation != local_host_->Generation() ||
+              !IdConnectionsAllowed() ||
+              !signal_connected_ || !HasRegistration() || server_switching_ ||
+              message.at("epoch") != epoch || !power::Hex(channel)) continue;
+          const auto& text = message.at("message").get_ref<const std::string&>();
+          const auto frame = power::Parse(text);
+          if (power::ToSignalServer(frame, channel, client_id_, trusted_devices_->PublicKey()))
+            SendRegistrationMessage(text.data(), text.size());
         } else if (op == "signal") {
           const auto text = message.at("message").get<std::string>();
           const auto request = Json::parse(text, nullptr, false);
@@ -509,7 +598,8 @@ void GuiApplication::TickLocalHost() {
           // Authentication, credential changes and connection ownership stay
           // exclusively in the persistent host's own signaling exchange.
           if (IdConnectionsAllowed() && HasRegistration() &&
-              (type == "recent_connections_presence" || type == "announcements_list" || type == "device_invite"))
+              (type == "recent_connections_presence" || type == "announcements_list" || type == "device_invite" ||
+               type == "wake_routes" || type == "wake_device" || type == "wake_device_result"))
             SendRegistrationMessage(text.data(), text.size());
         } else if (op == "password") {
           if (!IdConnectionsAllowed()) continue;
@@ -623,10 +713,24 @@ void GuiApplication::TickLocalHost() {
           }
           LOG_INFO("Host signaling reconnect request accepted={}", accepted);
           PublishLocalHostStatus();
-        } else if (op == "trust_add") {
-          if (!AddTrustedDevice(ReadDevice(message))) error("Could not add trusted device");
-        } else if (op == "trust_remove") {
-          if (!RemoveTrustedDevice(message.at("key"))) error("Could not remove trusted device");
+        } else if (op == "trust_add" || op == "trust_remove") {
+          const auto result = op == "trust_add" ? AddTrustedDevice(ReadDevice(message))
+                                                : RemoveTrustedDevice(message.at("key"));
+          const bool ok = result == TrustUpdateResult::Saved || result == TrustUpdateResult::Existing;
+          if (message.contains("request")) {
+            // The control pipe preserves order. Apply the authoritative list
+            // in the frontend before reporting a successful write.
+            const bool sync_failed = result == TrustUpdateResult::SyncError;
+            if (ok || sync_failed) PublishLocalHostStatus();
+            if (!local_host_->Send({{"op", "trust_result"}, {"request", message.at("request")},
+                                    {"ok", ok}, {"existing", result == TrustUpdateResult::Existing},
+                                    {"sync_failed", sync_failed}},
+                                   generation)) {
+              LOG_WARN("Cannot acknowledge trusted device update");
+            }
+          } else if (!ok) {
+            error(op == "trust_add" ? "Could not add trusted device" : "Could not remove trusted device");
+          }
         }
         continue;
       }
@@ -675,6 +779,13 @@ void GuiApplication::TickLocalHost() {
         }
         retired_mirrors_.clear();  // The replacement host has its own epoch sequence.
         privacy_.Disconnected();
+      } else if (op == "privacy_output" && privacy_output_request_ &&
+                 message.at("request") == privacy_output_request_) {
+        using State = WindowsPrivacyDisplay::State;
+        auto expected = State::requested;
+        privacy_display_.state.compare_exchange_strong(expected,
+            message.at("shared").get<bool>() ? State::shared : State::standalone);
+        privacy_output_request_ = 0;
       } else if (op == "switch_result" && server_switching_ && server_switch_.sent &&
                  message.at("request") == server_switch_.request) {
         const int state = message.at("state").get<int>();
@@ -770,7 +881,8 @@ void GuiApplication::TickLocalHost() {
           }
           for (const auto& id : removed) remove_mirror(id);
           for (const auto& [id, info] : controllers.items()) {
-            if (!ensure_mirror(id, info.at("epoch"), info.value("connected_at", int64_t{0}))) {
+            if (!ensure_mirror(id, info.at("epoch"), info.value("connected_at", int64_t{0}),
+                info.value("files_only", false))) {
               applied = false;
               continue;
             }
@@ -804,9 +916,20 @@ void GuiApplication::TickLocalHost() {
         if (trusted_devices_ && local_host_status_.trusted_dirty) {
           std::vector<TrustedDevices::Device> current;
           for (const auto& item : status.at("trusted")) current.push_back(ReadDevice(item));
-          trusted_devices_->Replace(current);
-          local_host_status_.trusted_dirty = false;
+          try {
+            trusted_devices_->Replace(current);
+            local_host_status_.trusted_dirty = false;
+          } catch (const std::exception& failure) {
+            // Heartbeats retry dirty sections. Log once per incoming snapshot.
+            if (message.contains("trusted"))
+              LOG_ERROR("Cannot save the host trusted device list: {}", failure.what());
+          }
         }
+        SyncManagedPower();
+      } else if (op == "power_signal") {
+        if (ManagedPowerReady() && signal_connected_ && generation == power_pipe_generation_ &&
+            power::Hex(power_host_channel_) && message.at("epoch") == power_host_epoch_)
+          power_.Receive(power::Parse(message.at("message").get_ref<const std::string&>()));
       } else if (op == "microphone_pcm") {
         const auto id = message.at("id").get<std::string>();
         {
@@ -830,7 +953,8 @@ void GuiApplication::TickLocalHost() {
         deliver(id, message.at("stream"), reinterpret_cast<const char*>(bytes.data()), bytes.size());
       } else if (op == "data") {
         const auto id = message.at("id").get<std::string>();
-        if (!ensure_mirror(id, message.at("epoch"), message.value("connected_at", int64_t{0}))) continue;
+        if (!ensure_mirror(id, message.at("epoch"), message.value("connected_at", int64_t{0}),
+                message.value("files_only", false))) continue;
         const auto stream = message.at("stream").get<std::string>();
         const auto& data = message.at("bytes").get_binary();
         deliver(id, stream, reinterpret_cast<const char*>(data.data()), data.size());
@@ -848,6 +972,23 @@ void GuiApplication::TickLocalHost() {
           reconcile_host_lan_policy_ = false;
           host_ip_policy_deadline_ = 0;
           error(localization::ip_only_save_failed[localization_language_index_]);
+        }
+      } else if (op == "trust_result") {
+        if (!host_trust_update_ || !generation || host_trust_update_->generation != generation ||
+            !local_host_->Connected() || local_host_->Generation() != generation ||
+            host_trust_update_->command.at("request") != message.at("request")) continue;
+        const auto& command = host_trust_update_->command;
+        if (message.value("sync_failed", false)) {
+          FinishHostTrustUpdate(TrustUpdateResult::SyncError);
+        } else if (!message.value("ok", false)) {
+          FinishHostTrustUpdate(TrustUpdateResult::StorageError);
+        } else if (!trusted_devices_ || local_host_status_.trusted_dirty) {
+          FinishHostTrustUpdate(TrustUpdateResult::SyncError);
+        } else if (trusted_devices_->Contains(command.at("key")) != (command.at("op") == "trust_add")) {
+          FinishHostTrustUpdate(TrustUpdateResult::Unconfirmed);
+        } else {
+          FinishHostTrustUpdate(message.value("existing", false)
+              ? TrustUpdateResult::Existing : TrustUpdateResult::Saved);
         }
       } else if (op == "config_result") {
         if (!pending_local_config_.is_null() && message.at("request") == pending_local_config_.at("request")) {

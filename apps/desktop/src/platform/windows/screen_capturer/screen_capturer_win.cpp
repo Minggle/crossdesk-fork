@@ -39,7 +39,7 @@
 #include "secure_desktop_status_poller.h"
 #include "service_host.h"
 #include "session_helper_shared.h"
-#include "../virtual_display/usbmmidd_virtual_display.h"
+#include "../virtual_display/vdd_display.h"
 #include "wgc_plugin_capturer.h"
 #include "../winrt_apartment.h"
 #include "../privacy/privacy_cursor_guard.h"
@@ -87,7 +87,7 @@ const char* CaptureBackendName(const ScreenCapturer* capturer) {
   return "unavailable";
 }
 
-bool CapturesUsbmmiddOutput(ScreenCapturer* capturer) {
+bool CapturesVddOutput(ScreenCapturer* capturer, const std::string& expected = {}) {
   if (!capturer) return false;
   const auto displays = capturer->GetDisplayInfoList();
   const int selected = capturer->GetCurrentMonitorIndex();
@@ -96,7 +96,8 @@ bool CapturesUsbmmiddOutput(ScreenCapturer* capturer) {
   info.cbSize = sizeof(info);
   return displays[selected].handle &&
          GetMonitorInfoW(static_cast<HMONITOR>(displays[selected].handle), &info) &&
-         IsUsbmmiddDisplayDevice(info.szDevice);
+         (expected.empty() || GetDisplayLabel(info.szDevice) == expected) &&
+         IsVddDisplayDevice(info.szDevice);
 }
 
 bool ConfigureBackendCursor(ScreenCapturer* capturer, bool requested, bool web_frames) {
@@ -113,7 +114,7 @@ bool ConfigureBackendCursor(ScreenCapturer* capturer, bool requested, bool web_f
 }
 
 // Debug aid: CROSSDESK_FORCE_HEADLESS=1 makes a host that has monitors behave
-// as if it had none until a usbmmidd monitor is plugged, so the virtual
+// as if it had none until a VDD monitor is plugged, so the virtual
 // display path can be exercised without unplugging cables. Once the virtual
 // monitor is attached the real probe takes over again.
 bool ForceHeadlessEnabled() {
@@ -127,7 +128,7 @@ bool ForceHeadlessEnabled() {
 }
 
 bool ForcedHeadlessForTesting() {
-  return ForceHeadlessEnabled() && CountUsbmmiddMonitors() == 0;
+  return ForceHeadlessEnabled() && FindVddDisplayDeviceName().empty();
 }
 
 // Windows sends the current lid position on registration, including when the
@@ -191,7 +192,7 @@ bool PhysicalMonitorAvailableWhileIdle() {
                    target.adapterId, target.id};
     if (DisplayConfigGetDeviceInfo(&name.header) == ERROR_SUCCESS &&
         name.flags.edidIdsValid && name.monitorDevicePath[0] &&
-        !IsUsbmmiddDisplayTarget(target)) return true;
+        !IsVddDisplayTarget(target)) return true;
   }
   return false;
 }
@@ -209,7 +210,7 @@ DisplayPresence DetectDisplayPresence(bool capture_stalled = false,
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true)) {
       LOG_WARN("Windows capturer: CROSSDESK_FORCE_HEADLESS=1 set; treating the "
-               "desktop as headless until a usbmmidd monitor is plugged");
+               "desktop as headless until a VDD monitor is plugged");
     }
     return DisplayPresence::headless;
   }
@@ -480,7 +481,7 @@ void ScreenCapturerWin::UpdateNativeCursor(ScreenCapturer* backend) {
         GetWindowsPrivacyOutputState() == PrivacyOutputState::isolated;
   const bool required = exclude_cursor &&
       (web_cursor_frames_ || !show_cursor_.load()) &&
-      IsCurrentSessionUserDesktopActive() && CapturesUsbmmiddOutput(backend);
+      IsCurrentSessionUserDesktopActive() && CapturesVddOutput(backend);
   if (!required) {
     ReleaseNativeCursor();
     return;
@@ -532,15 +533,52 @@ bool ScreenCapturerWin::PrepareUnattendedDisplay() {
   if (!unattended_host_ || !needs_display) return false;
   virtual_display_.PrepareAcquire();
   std::string error;
-  if (!virtual_display_.Acquire(ResolveVirtualDisplayMode(false), &error)) {
+  if (!virtual_display_.Acquire(ResolveVirtualDisplaySettings(false), &error)) {
     LOG_WARN("Cannot prepare unattended capture display: {}", error);
     return false;
   }
-  const auto name = GetDisplayLabel(FindUsbmmiddDisplayDeviceName());
+  const auto name = GetDisplayLabel(FindVddDisplayDeviceName());
   std::lock_guard lock(alias_mutex_);
   replacement_display_name_ = name;
   replacement_display_slot_ = name.empty() ? -1 : 0;
   return !name.empty();
+}
+
+bool ScreenCapturerWin::DeferHeadlessCapture() {
+  // A GUI host must not install a driver or prompt for elevation at idle.
+  // Only defer a failed backend on the console with no usable display.
+  if (unattended_host_ || GetWindowsPrivacyOutputState() != PrivacyOutputState::inactive ||
+      GetSystemMetrics(SM_REMOTESESSION) || !IsCurrentProcessSession(WTSGetActiveConsoleSessionId()))
+    return false;
+  bool unknown_empty = false;
+  const auto presence = DetectDisplayPresence(false, false, nullptr, &unknown_empty);
+  if (presence != DisplayPresence::headless && !unknown_empty) return false;
+
+  // Retain negotiated stream IDs across unplug and reconnect. Zero bounds
+  // prevent input and capture on a stale monitor until a backend binds it.
+  std::unique_ptr<ScreenCapturer> previous;
+  {
+    std::lock_guard impl_lock(impl_mutex_);
+    previous = std::move(impl_);
+    dxgi_delivery_.reset();
+    std::lock_guard alias_lock(alias_mutex_);
+    stream_id_alias_.clear();
+    handle_to_canonical_index_.clear();
+    backend_to_canonical_.clear();
+    replacement_display_name_.clear();
+    replacement_display_slot_ = -1;
+    if (canonical_displays_.empty()) {
+      canonical_displays_.emplace_back(nullptr, MakeDisplayStreamId(0), true, 0, 0, 0, 0);
+      monitor_index_.store(0);
+    } else {
+      for (auto& display : canonical_displays_)
+        display = DisplayInfo(nullptr, display.name, display.is_primary, 0, 0, 0, 0);
+    }
+  }
+  ReleaseNativeCursor();
+  last_capture_retry_tick_ = GetTickCount64();
+  LOG_INFO("Windows capturer: waiting for a physical or virtual display");
+  return true;
 }
 
 void ScreenCapturerWin::NotifyPrivacyCapture(bool running) {
@@ -549,13 +587,14 @@ void ScreenCapturerWin::NotifyPrivacyCapture(bool running) {
 }
 
 void ScreenCapturerWin::SetCaptureFrameRate(int fps) {
+  SetVddTargetFrameRate(fps);
   if (capture_frame_rate_->load(std::memory_order_relaxed) == fps) return;
   capture_frame_rate_->store(fps, std::memory_order_relaxed);
   LOG_INFO("Windows capturer: target frame rate {} fps", fps);
 }
 
 int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
-  ResolveVirtualDisplayMode();  // Remember the attached mode before a later unplug/reboot.
+  ResolveVirtualDisplaySettings();  // Remember size and scale before a later unplug/reboot.
   NotifyPrivacyCapture(false);
   fps_ = fps;
   SetCaptureFrameRate(fps);
@@ -638,7 +677,7 @@ int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
       }
     }
     if (fresh_frame && privacy_ && privacy_virtual_capture_.load() &&
-        !mapped_stream_id.empty()) privacy_->NoteDisplayOffFrame();
+        !mapped_stream_id.empty()) privacy_->NoteDisplayOffFrame(w, h);
     if (privacy_ && privacy_->Engaged() && !IsWindowsPrivacyDesktopAvailable())
       privacy_->SuspendForDesktop();
     if (mapped_stream_id.empty()) {
@@ -714,6 +753,7 @@ int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
     return 0;
   }
 
+  if (DeferHeadlessCapture()) return 0;
   LOG_ERROR("Windows capturer: DXGI/WGC/GDI initialization failed, ret={}", ret);
   return -1;
 }
@@ -983,7 +1023,7 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
   if (start_capture) {
     privacy_virtual_capture_.store(!required_display.empty() &&
         GetWindowsPrivacyOutputState() == PrivacyOutputState::isolated &&
-        CapturesUsbmmiddOutput(impl_.get()));
+        CapturesVddOutput(impl_.get(), required_display));
   }
   delivery->committed.store(true, std::memory_order_release);
   if (start_capture) LOG_INFO("Windows capturer: started {}", name);
@@ -1030,7 +1070,8 @@ int ScreenCapturerWin::Start(bool show_cursor) {
     ReleaseNativeCursor();
     return -1;
   }
-  ResolveVirtualDisplayMode(!physical_mode_recovery_pending_ && physical_mode_restore_attempts_ == 0);
+  ResolveVirtualDisplaySettings(!physical_mode_recovery_pending_ &&
+                                physical_mode_restore_attempts_ == 0);
   native_cursor_enabled_.store(native_cursor_default_.load());
   NotifyPrivacyCapture(false);
 
@@ -1083,7 +1124,7 @@ int ScreenCapturerWin::Start(bool show_cursor) {
   if (user_desktop) {
     // Input can still reset the display on reconnect. Keep the stopped
     // backend intact until PrepareBackend swaps it under impl_mutex_.
-    if (!display_ready || !StartPreferredBackend(requested_monitor)) {
+    if (!display_ready || (!StartPreferredBackend(requested_monitor) && !DeferHeadlessCapture())) {
       running_.store(false, std::memory_order_relaxed);
       if (pre_privacy_monitor_ >= 0) RestorePrivacyStreamMapping();
       LOG_ERROR("Windows capturer: DXGI/WGC/GDI could not start");
@@ -1098,7 +1139,7 @@ int ScreenCapturerWin::Start(bool show_cursor) {
     LOG_INFO("Windows capturer: deferring normal capture until the user "
              "desktop is available");
   }
-  NotifyPrivacyCapture(user_desktop);
+  NotifyPrivacyCapture(user_desktop && impl_);
   capture_task_ = std::async(std::launch::async,
       &ScreenCapturerWin::SecureDesktopCaptureLoop, this, !user_desktop);
   return 0;
@@ -1185,13 +1226,25 @@ void ScreenCapturerWin::BeginVirtualDisplayProvisioning() {
   if (!running_.load(std::memory_order_relaxed)) return;
   virtual_display_busy_.store(true, std::memory_order_release);
   virtual_display_thread_ = std::thread([this] {
-    // A usbmmidd virtual monitor turns the phantom desktop into a real
+    // A VDD virtual monitor turns the phantom desktop into a real
     // display target, so the GPU backends and a chosen resolution apply.
     std::string error;
-    if (virtual_display_.Acquire(ResolveVirtualDisplayMode(false), &error)) {
+    auto requested = ResolveVirtualDisplaySettings(false);
+    if (virtual_display_.active()) {
+      // A driver restart may allocate a different DISPLAYn. Rebind with
+      // the last streamed geometry rather than the original physical mode.
+      std::lock_guard lock(alias_mutex_);
+      const int slot = replacement_display_slot_;
+      if (slot >= 0 && slot < static_cast<int>(canonical_displays_.size())) {
+        const auto& display = canonical_displays_[slot];
+        if (display.width > 0 && display.height > 0)
+          requested.mode = {display.width, display.height};
+      }
+    }
+    if (virtual_display_.Acquire(requested, &error)) {
       virtual_display_ready_.store(true, std::memory_order_release);
     } else if (error != "cancelled") {
-      LOG_WARN("Windows capturer: no usbmmidd virtual display ({}); "
+      LOG_WARN("Windows capturer: no VDD virtual display ({}); "
                "will retry while headless",
                error);
     }
@@ -1212,10 +1265,11 @@ void ScreenCapturerWin::MaybeAdoptVirtualDisplay() {
   if (last_virtual_adoption_tick_ != 0 &&
       now - last_virtual_adoption_tick_ < 3000) return;
   last_virtual_adoption_tick_ = now;
-  const auto virtual_name = GetDisplayLabel(FindUsbmmiddDisplayDeviceName());
+  const auto virtual_name = GetDisplayLabel(FindVddDisplayDeviceName(
+      GetWindowsPrivacyOutputState() == PrivacyOutputState::isolated));
   if (virtual_name.empty()) return;
   const int current_monitor = monitor_index_.load(std::memory_order_relaxed);
-  LOG_INFO("Windows capturer: adopting usbmmidd display '{}' in stream slot {}",
+  LOG_INFO("Windows capturer: adopting VDD display '{}' in stream slot {}",
            virtual_name, current_monitor);
   if (privacy_) privacy_->CaptureDisplayLost();
   // Drain callbacks while impl_ still names their backend. A topology callback
@@ -1242,7 +1296,7 @@ void ScreenCapturerWin::MaybeAdoptVirtualDisplay() {
     // The owner refreshes its display list and input mapping every tick from
     // GetDisplayInfoList(), so the new geometry is picked up without a hint.
   } else {
-    LOG_ERROR("Windows capturer: no backend could start on usbmmidd; will retry");
+    LOG_ERROR("Windows capturer: no backend could start on VDD; will retry");
     {
       std::lock_guard<std::mutex> lock(alias_mutex_);
       replacement_display_name_.clear();
@@ -1254,6 +1308,10 @@ void ScreenCapturerWin::MaybeAdoptVirtualDisplay() {
     }
     // Retain the stopped instance for Stop() and the next ordered retry.
   }
+  // A failed first bind to a replacement IDD is recoverable. CaptureDisplayLost
+  // above already retired the old frame. Keep the privacy lease during retries.
+  if (!on_desktop && WindowsPrivacyUsesVirtualFollow() &&
+      GetWindowsPrivacyOutputState() != PrivacyOutputState::inactive) return;
   NotifyPrivacyCapture(on_desktop);
 }
 
@@ -1352,7 +1410,7 @@ bool ScreenCapturerWin::RefreshIdleDisplays(const std::function<bool(size_t)>& a
   auto displays = desktop->GetDisplayInfoList();
   if (virtual_display_.active()) {
     if (!unattended_host_) return false;  // Stop() is releasing the temporary output.
-    const auto name = GetDisplayLabel(FindUsbmmiddDisplayDeviceName());
+    const auto name = GetDisplayLabel(FindVddDisplayDeviceName());
     if (name.empty()) return false;
     // While headless the unattended host exposes one virtual capture slot.
     displays.erase(std::remove_if(displays.begin(), displays.end(), [&](const auto& display) {
@@ -1523,6 +1581,9 @@ bool ScreenCapturerWin::RestartCaptureBackendAfterSecureDesktop(bool isolated) {
     NotifyPrivacyCapture(true);
     return true;
   }
+  // End the secure-desktop restart phase so the regular display probe
+  // can provision a monitor if the last one disappeared while locked.
+  if (!isolated && DeferHeadlessCapture()) return true;
   LOG_WARN("Windows capturer: all backend restart attempts failed");
   ReleaseNativeCursor();
   return false;
@@ -1537,7 +1598,7 @@ void ScreenCapturerWin::SavePrivacyStreamMappingLocked() {
 }
 
 bool ScreenCapturerWin::BindIsolatedDisplay(int monitor_index) {
-  auto name = GetDisplayLabel(FindUsbmmiddDisplayDeviceName());
+  auto name = GetDisplayLabel(FindVddDisplayDeviceName(true));
   if (name.empty()) return false;
   std::lock_guard lock(alias_mutex_);
   SavePrivacyStreamMappingLocked();
@@ -1565,7 +1626,13 @@ int ScreenCapturerWin::RestorePrivacyStreamMapping() {
 void ScreenCapturerWin::CheckDisplayPresence(ULONGLONG now) {
   // DXGI stops following outputs during isolation, so the guard may be
   // the only notification that the replacement is ready or has gone away.
-  const auto isolation = GetWindowsPrivacyOutputState();
+  auto isolation = GetWindowsPrivacyOutputState();
+  // During a viewport replacement the old guard restores the physical
+  // layout briefly. Keep the logical slot and avoid starting a physical
+  // capture backend that would be discarded immediately.
+  if (isolation == PrivacyOutputState::inactive && pre_privacy_monitor_ >= 0 &&
+      waiting_for_vdd_ && waiting_for_vdd_())
+    isolation = PrivacyOutputState::transitioning;
   // Topology events accelerate the next probe, but driver rebuild callbacks
   // must not flood QueryDisplayConfig. Polling also covers WGC/GDI and unplug
   // events that NVIDIA does not expose as a changed DXGI output.
@@ -1574,6 +1641,8 @@ void ScreenCapturerWin::CheckDisplayPresence(ULONGLONG now) {
       (elapsed < 250 || (elapsed < 1000 &&
        !display_probe_requested_.load(std::memory_order_relaxed)))) return;
   last_display_probe_tick_ = now;
+  if (isolation == PrivacyOutputState::isolated && last_privacy_output_ != isolation)
+    last_virtual_adoption_tick_ = 0;
   last_privacy_output_ = isolation;
   const bool topology_changed =
       display_probe_requested_.exchange(false, std::memory_order_relaxed);
@@ -1591,8 +1660,8 @@ void ScreenCapturerWin::CheckDisplayPresence(ULONGLONG now) {
     display_return_recovery_.Reset();
     prefer_closed_panel_gdi_ = false;
     const auto name = isolation == PrivacyOutputState::isolated
-        ? GetDisplayLabel(FindUsbmmiddDisplayDeviceName()) : std::string{};
-    const bool capturing_target = !name.empty() && CapturesUsbmmiddOutput(impl_.get());
+        ? GetDisplayLabel(FindVddDisplayDeviceName(true)) : std::string{};
+    const bool capturing_target = !name.empty() && CapturesVddOutput(impl_.get(), name);
     std::lock_guard lock(alias_mutex_);
     SavePrivacyStreamMappingLocked();
     privacy_virtual_capture_.store(capturing_target && replacement_display_name_ == name);
@@ -1666,17 +1735,18 @@ void ScreenCapturerWin::CheckDisplayPresence(ULONGLONG now) {
       NotifyPrivacyCapture(started);
       return;
     }
-    // Track user resolution changes during capture, not only process startup.
+    // Track resolution and scale changes during capture, not only process startup.
     // Resolve ignores phantom, RDP and virtual-display clone modes.
-    ResolveVirtualDisplayMode(!physical_mode_recovery_pending_ && physical_mode_restore_attempts_ == 0);
+    ResolveVirtualDisplaySettings(!physical_mode_recovery_pending_ &&
+                                  physical_mode_restore_attempts_ == 0);
   }
   bool target_ready = false;
   if (owns_display) {
-    const auto current = GetDisplayLabel(FindUsbmmiddDisplayDeviceName());
+    const auto current = GetDisplayLabel(FindVddDisplayDeviceName());
     std::lock_guard lock(alias_mutex_);
     target_ready = !current.empty() && current == replacement_display_name_;
   }
-  const bool missing = headless || (console_unknown && unknown_empty && using_gdi) ||
+  const bool missing = headless || (console_unknown && unknown_empty && (using_gdi || !impl_)) ||
                        (owns_display && !target_ready);
   if (headless_recovery_.ShouldProvision(now, missing, provisioning, target_ready)) {
     if (!running_.load(std::memory_order_relaxed)) return;
@@ -1691,8 +1761,8 @@ void ScreenCapturerWin::CheckDisplayPresence(ULONGLONG now) {
     }
     // Do not tear down a working compatibility backend during an ambiguous
     // topology probe. Provisioning runs alongside it until the target is ready.
-    LOG_WARN("Windows capturer: provisioning usbmmidd (reason={}, stalled={})",
-             owns_display ? "lost usbmmidd" : headless ? "headless" : "unknown-empty",
+    LOG_WARN("Windows capturer: provisioning VDD (reason={}, stalled={})",
+             owns_display ? "lost VDD" : headless ? "headless" : "unknown-empty",
              stalled);
     BeginVirtualDisplayProvisioning();
     return;
@@ -1767,8 +1837,9 @@ void ScreenCapturerWin::CheckCaptureProgress(ULONGLONG now) {
   // outputs. Resume normal recovery once the isolated backend is bound.
   if (pre_privacy_monitor_ >= 0 && !privacy_virtual_capture_.load()) return;
   if (!impl_) {
-    // Both fallbacks failed after retiring DXGI. Keep retrying in the normal
-    // backend order without spinning on every management tick.
+    // Headless startup and failed DXGI recovery can both leave no backend.
+    // Let the provisioning worker finish before binding the new output.
+    if (virtual_display_busy_.load(std::memory_order_acquire)) return;
     if (now < last_capture_retry_tick_ || now - last_capture_retry_tick_ < kCaptureStallTimeoutMs)
       return;
     last_capture_retry_tick_ = now;
@@ -2207,6 +2278,8 @@ int ScreenCapturerWin::SecureDesktopCaptureLoop(bool normal_backend_suspended) {
   };
   std::vector<uint8_t> secure_frame;
   VirtualDisplayMode isolated_mode{};
+  int last_vdd_rate = 0;
+  ULONGLONG next_vdd_rate_check = 0;
   bool helper_frame_seen = false;
   ULONGLONG last_shared_error_tick = 0;
   auto report_shared_error = [&](const char* operation,
@@ -2252,6 +2325,22 @@ int ScreenCapturerWin::SecureDesktopCaptureLoop(bool normal_backend_suspended) {
 
     const ULONGLONG now = GetTickCount64();
     const auto frame_started = std::chrono::steady_clock::now();
+    // Run display changes on the management thread, never in a frame or
+    // network callback. A new rate takes effect even on the secure desktop.
+    const int vdd_rate = VddTargetFrameRate();
+    if (now >= next_vdd_rate_check || last_vdd_rate != vdd_rate) {
+      const auto state = GetWindowsPrivacyOutputState();
+      const bool isolated = state == PrivacyOutputState::isolated;
+      if (isolated ||
+          (state == PrivacyOutputState::inactive && virtual_display_.active() &&
+           !virtual_display_busy_.load(std::memory_order_acquire))) {
+        std::string error;
+        if (!SyncVddRefreshRate(isolated, &error) && last_vdd_rate != vdd_rate)
+          LOG_WARN("VDD: cannot set refresh rate for {} fps, error={}", vdd_rate, error);
+      }
+      last_vdd_rate = vdd_rate;
+      next_vdd_rate_check = now + 1000;
+    }
     report_stats(false);
     auto sample = status_poller.Take();
     if (sample || (desktop_available && status.capture_active)) {
@@ -2442,7 +2531,7 @@ int ScreenCapturerWin::SecureDesktopCaptureLoop(bool normal_backend_suspended) {
       frame_schedule.Reset(now);
       isolated_mode = {};
       if (isolated) {
-        const auto device = FindUsbmmiddDisplayDeviceName();
+        const auto device = FindVddDisplayDeviceName(true);
         DEVMODEW mode{};
         mode.dmSize = sizeof(mode);
         if (!device.empty() && EnumDisplaySettingsW(device.c_str(), ENUM_CURRENT_SETTINGS, &mode))
@@ -2520,7 +2609,7 @@ int ScreenCapturerWin::SecureDesktopCaptureLoop(bool normal_backend_suspended) {
       }
       if (privacy_ && isolated_mode.width && captured_width == width && captured_height == height &&
           GetWindowsPrivacyOutputState() == PrivacyOutputState::isolated)
-        privacy_->NoteDisplayOffFrame();
+        privacy_->NoteDisplayOffFrame(captured_width, captured_height);
       EmitCapturedFrame(secure_frame.data(),
                         static_cast<int>(secure_frame.size()), captured_width,
                         captured_height, display_name.c_str(), nullptr, true);

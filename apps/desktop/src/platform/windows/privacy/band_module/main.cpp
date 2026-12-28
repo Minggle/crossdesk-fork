@@ -205,11 +205,11 @@ class Windows {
       RECT rect{};
       GetClientRect(hwnd, &rect);
       if (self) {
-        const auto style = static_cast<PrivacyCoverStyle>(
-            InterlockedCompareExchange(&self->shared_->cover_style, 0, 0));
+        const LONG cover = InterlockedCompareExchange(&self->shared_->cover_style, 0, 0);
+        const auto style = static_cast<PrivacyCoverStyle>(LOWORD(cover));
         const wchar_t* hint = style == PrivacyCoverStyle::unlock_hint
             ? self->shared_->unlock_hint : self->shared_->locked_hint;
-        if (!DrawPrivacyCover(dc, rect, PrivacyWindowDpi(hwnd), module, hint, style)) {
+        if (!DrawPrivacyCover(dc, rect, PrivacyWindowDpi(hwnd), module, hint, style, HIWORD(cover))) {
           self->paint_failed_ = true;
           self->Fail(L"Paint privacy screen");
         }

@@ -37,7 +37,9 @@ xmake b crossdesk
 .\build\windows\x86\release\crossdesk.exe
 ```
 
-Distribute the EXEs, DLLs and `usbmmidd_v2` folder from that output directory together. High-band privacy masking requires an x64 process.
+Distribute the EXEs, DLLs and `vdd` folder from that output directory together. High-band privacy masking requires an x64 process.
+
+The folder contains both signed x64 and ARM64 VDD packages and the MIT license. Keep both packages even for an x86 client. The packaging script verifies their SHA-256 hashes.
 
 Installer packaging requires NSIS with `makensis` on `PATH`. To build the x86 installer with the updater and Windows service, use a separate output directory for the non-portable build:
 
@@ -47,7 +49,7 @@ xmake b crossdesk
 .\apps\desktop\scripts\windows\pkg.ps1 -Arch x86 -Version v1.7.8 -BuildRoot build/installer
 ```
 
-The installer is written to `apps/desktop/scripts/windows/crossdesk-win-x86-v1.7.8.exe`. For the x64 installer, use `x64` in both architecture arguments. See the [Windows packaging script](../apps/desktop/scripts/windows/pkg.ps1) and [CI workflow](../.github/workflows/build.yml) for the full process. Manual deployment must retain the runtime libraries, both service helpers and the `usbmmidd_v2` driver folder (copied into the output directory by xmake after the build); see [Windows Service](../README.md#windows-service).
+The installer is written to `apps/desktop/scripts/windows/crossdesk-win-x86-v1.7.8.exe`. For the x64 installer, use `x64` in both architecture arguments. See the [Windows packaging script](../apps/desktop/scripts/windows/pkg.ps1) and [CI workflow](../.github/workflows/build.yml) for the full process. Manual deployment must retain the runtime libraries, both service helpers and the `vdd` driver folder (copied into the output directory by xmake after the build); see [Windows Service](../README.md#windows-service).
 
 After a portable build, use `pkg.ps1 -Arch x86 -Version v1.7.8 -Portable` to create the ZIP. The build workflow uploads installers and portable ZIPs for both x86 and x64. Only x64 enables CUDA. Desktop version tags publish all four files to GitHub Releases and the download server and update `version.json`.
 
@@ -190,6 +192,8 @@ configuration.
 
 The amd64 binary is written to `build/linux/x86_64/release/crossdesk`; the arm64 binary is written to `build/linux/arm64/release/crossdesk`.
 
+Linux builds prefer VA-API for H.264 and H.265, even with `--USE_CUDA=false`. Xmake downloads the libva headers. At runtime, CrossDesk loads `libva-drm.so.2` and the system's VA driver. The process needs read and write access to a compatible `/dev/dri/renderD*` node. Encoding and decoding probe the nodes independently. To select a particular GPU, set `MINIRTC_VAAPI_DEVICE=/dev/dri/renderD129` with the appropriate path. VA-API works independently of DRM screen capture.
+
 The base X11 build uses D-Bus for power management during screen sharing. DRM capture also needs `libdrm-dev`, and Wayland capture needs the PipeWire development headers.
 Ubuntu 20.04 uses the repository's PipeWire header SDK; Ubuntu 22.04 and later
 can use the distribution's `libpipewire-0.3-dev` and `libspa-0.2-dev` packages instead:
@@ -224,6 +228,7 @@ enabled at build time) when it is unavailable.
 ## Common build options
 
 ```text
+--USE_VAAPI=true/false  Prefer VA-API for H.264 and H.265 on Linux. Enabled by default.
 --USE_CUDA=true/false: Enable CUDA hardware codec acceleration, disabled by default. NVENC encoding requires an NVIDIA driver that supports the Video Codec SDK 12.0 API.
 --USE_WAYLAND=true/false: Enable Wayland/PipeWire capture on Linux, disabled by default
 --USE_DRM=true/false: Enable DRM capture on Linux, disabled by default

@@ -1,4 +1,5 @@
 #include "platform/macos/gui/metal_video_renderer.h"
+#include "platform/macos/gui/fullscreen_video_layout.h"
 #include "platform/macos/gui/window_colors.h"
 
 #import <AppKit/AppKit.h>
@@ -35,7 +36,62 @@
 
 @interface CrossDeskMetalVideoView : CrossDeskDecorationView
 @property(nonatomic, readonly) CAMetalLayer* surface;
+@property(nonatomic, copy) void (^viewportChanged)(void);
 - (NSSize)updateViewport;
+@end
+
+// NSButton normally runs a private tracking loop and only sends a click.
+// Forward the complete gesture, retaining the button action for accessibility.
+@interface CrossDeskTabButton : NSButton {
+ @public
+  crossdesk::MacTabPointer pointer;
+}
+@end
+
+@implementation CrossDeskTabButton {
+  BOOL _trackingTab;
+}
+
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+
+- (BOOL)sendTabEvent:(crossdesk::MacTabEvent)kind event:(NSEvent*)event {
+  const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+  // A drop can replace the titlebar and its buttons.
+  auto notify = pointer;
+  return notify && notify(static_cast<int>(self.tag), kind, point.x, point.y,
+                          NSPointInRect(point, self.bounds));
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  if (!pointer) {
+    [super mouseDown:event];
+    return;
+  }
+  _trackingTab = YES;
+  [self sendTabEvent:crossdesk::MacTabEvent::Down event:event];
+}
+
+- (void)mouseDragged:(NSEvent*)event {
+  if (!_trackingTab) return;
+  if ([self sendTabEvent:crossdesk::MacTabEvent::Move event:event]) [NSCursor.closedHandCursor set];
+}
+
+- (void)mouseUp:(NSEvent*)event {
+  if (!_trackingTab) return;
+  _trackingTab = NO;
+  [NSCursor.arrowCursor set];
+  [self sendTabEvent:crossdesk::MacTabEvent::Up event:event];
+}
+
+- (void)viewWillMoveToWindow:(NSWindow*)window {
+  if (!window && _trackingTab) {
+    _trackingTab = NO;
+    [NSCursor.arrowCursor set];
+    if (pointer) pointer(static_cast<int>(self.tag), crossdesk::MacTabEvent::Cancel, 0, 0, false);
+  }
+  [super viewWillMoveToWindow:window];
+}
+
 @end
 
 @interface CrossDeskDisplayTab : NSView
@@ -94,10 +150,11 @@
 - (instancetype)initWithWindow:(NSWindow*)window;
 - (crossdesk::MacMetalVideoRenderer::DisplayTabHover)hoveredDisplayTab;
 - (void)setSelectedDisplay:(int)selected animated:(BOOL)animated;
+- (void)setCreateDisplayLabel:(NSString*)label action:(std::function<void()>)create;
 - (void)addDetachedFullscreenButton:(NSString*)label;
 - (void)setDisplays:(const std::vector<std::string>&)labels fullNames:(const std::vector<std::string>&)fullNames selected:(int)selected
           canOpen:(BOOL)canOpen openLabel:(const std::string&)openLabel openHelp:(const std::string&)openHelp
-          activate:(std::function<void(int, bool)>)activate;
+          activate:(std::function<void(int, bool)>)activate pointer:(crossdesk::MacTabPointer)pointer;
 @end
 
 @implementation CrossDeskMetalVideoView
@@ -132,6 +189,7 @@
     [CATransaction setDisableActions:YES];
     _surface.frame = viewport;
     [CATransaction commit];
+    if (self.viewportChanged) self.viewportChanged();
   }
   // Use one raster size throughout the zoom, including when no new video arrives.
   return transitioning && self.window.screen ? self.window.screen.frame.size : viewport.size;
@@ -151,6 +209,8 @@
   std::function<void(int, bool)> _activateDisplay;
   NSView* _titlebarBackground;
   NSButton* _detachedFullscreenButton;
+  NSButton* _createDisplayButton;
+  std::function<void()> _createDisplay;
   __weak NSWindow* _streamWindow;
 }
 
@@ -197,7 +257,12 @@
 }
 
 - (void)layoutDisplayTabs {
-  _displayTabs.frame = self.bounds;
+  NSRect tabs = self.bounds;
+  if (_createDisplayButton) {
+    tabs.size.width = std::max<CGFloat>(0, NSWidth(tabs) - 28);
+    _createDisplayButton.frame = NSMakeRect(NSMaxX(tabs), (NSHeight(tabs) - 24) / 2, 24, 24);
+  }
+  _displayTabs.frame = tabs;
   if (_displayGroups.count < 2) return;
   // AppKit can resize the accessory independently of the stream window.
   // A shorter document in this unflipped scroll view sits at the bottom.
@@ -215,7 +280,7 @@
 
 - (void)sizeTitleContent {
   const CGFloat width = _displayTabs
-      ? std::min(NSWidth(_displayTabs.documentView.frame), std::max<CGFloat>(140, NSWidth(_streamWindow.frame) - 140))
+      ? std::min(NSWidth(_displayTabs.documentView.frame) + (_createDisplayButton ? 28 : 0), std::max<CGFloat>(140, NSWidth(_streamWindow.frame) - 140))
       : 1;
   if (NSWidth(self.frame) != width) [self setFrameSize:NSMakeSize(width, NSHeight(self.frame))];
   [self layoutDisplayTabs];
@@ -242,6 +307,30 @@
 
 - (void)openDisplay:(NSButton*)button {
   if (button.enabled && _activateDisplay) _activateDisplay(static_cast<int>(button.tag), true);
+}
+
+- (void)createDisplay:(NSButton*)button {
+  if (_createDisplay) _createDisplay();
+}
+
+- (void)setCreateDisplayLabel:(NSString*)label action:(std::function<void()>)create {
+  [_createDisplayButton removeFromSuperview];
+  _createDisplayButton = nil;
+  _createDisplay = std::move(create);
+  if (label.length) {
+    NSButton* button = [NSButton buttonWithTitle:@"+" target:self action:@selector(createDisplay:)];
+    button.bordered = NO;
+    button.toolTip = label;
+    button.accessibilityLabel = label;
+    button.font = [NSFont systemFontOfSize:18 weight:NSFontWeightMedium];
+    if (@available(macOS 11.0, *)) {
+      button.image = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:label];
+      button.imagePosition = NSImageOnly;
+    }
+    _createDisplayButton = button;
+    [self addSubview:button];
+  }
+  [self sizeTitleContent];
 }
 
 - (void)addDetachedFullscreenButton:(NSString*)label {
@@ -272,7 +361,7 @@
   NSView* hit = [self hitTest:[self.superview convertPoint:point fromView:nil]];
   if (![hit isKindOfClass:NSButton.class]) return nil;
   NSButton* button = (NSButton*)hit;
-  if (button.target != self) return nil;
+  if (button.target != self || button == _createDisplayButton) return nil;
   *screen = [window convertPointToScreen:point];
   return [NSWindow windowNumberAtPoint:*screen belowWindowWithWindowNumber:0] == window.windowNumber ? button : nil;
 }
@@ -350,7 +439,7 @@
 
 - (void)setDisplays:(const std::vector<std::string>&)labels fullNames:(const std::vector<std::string>&)fullNames selected:(int)selected
           canOpen:(BOOL)canOpen openLabel:(const std::string&)openLabel openHelp:(const std::string&)openHelp
-          activate:(std::function<void(int, bool)>)activate {
+          activate:(std::function<void(int, bool)>)activate pointer:(crossdesk::MacTabPointer)pointer {
   const CGFloat oldOffset = _displayTabs.contentView.bounds.origin.x;
   [_displayTabs removeFromSuperview];
   _displayTabs = nil;
@@ -371,7 +460,11 @@
     for (size_t i = 0; i < labels.size(); ++i) {
       NSString* label = [NSString stringWithUTF8String:labels[i].c_str()];
       NSString* fullName = [NSString stringWithUTF8String:fullNames[i].c_str()];
-      NSButton* tab = [NSButton buttonWithTitle:label target:self action:@selector(selectDisplay:)];
+      CrossDeskTabButton* tab = [[CrossDeskTabButton alloc] initWithFrame:NSZeroRect];
+      tab.title = label;
+      tab.target = self;
+      tab.action = @selector(selectDisplay:);
+      tab->pointer = pointer;
       tab.tag = i;
       tab.accessibilityLabel = fullName;
       if (!_activateDisplay) tab.toolTip = fullName;
@@ -892,6 +985,18 @@ struct Nv12Color {
   float detail;
 };
 
+half4 nv12_rgb(float y, float2 uv, constant Nv12Color& color) {
+  uv -= 128.0 / 255.0;
+  if (!color.full_range) {
+    y = (y - 16.0 / 255.0) * (255.0 / 219.0);
+    uv *= 255.0 / 224.0;
+  }
+  const float3 rgb = color.bt709
+      ? float3(y + 1.5748 * uv.y, y - .187324 * uv.x - .468124 * uv.y, y + 1.8556 * uv.x)
+      : float3(y + 1.402 * uv.y, y - .344136 * uv.x - .714136 * uv.y, y + 1.772 * uv.x);
+  return half4(half3(saturate(rgb)), 1.0h);
+}
+
 fragment half4 nv12_fragment(
     RasterData in [[stage_in]],
     texture2d<float, access::sample> y_texture [[texture(0)]],
@@ -917,23 +1022,73 @@ fragment half4 nv12_fragment(
     y = clamp(y + clamp(delta, -16.0 / 255.0, 16.0 / 255.0),
               low - 10.0 / 255.0, high + 10.0 / 255.0);
   }
-  float2 uv = uv_texture.sample(video_sampler, in.texcoord).rg - 128.0 / 255.0;
-  if (!color.full_range) {
-    y = (y - 16.0 / 255.0) * (255.0 / 219.0);
-    uv *= 255.0 / 224.0;
+  return nv12_rgb(y, uv_texture.sample(video_sampler, in.texcoord).rg, color);
+}
+
+struct EdgeVertex {
+  float4 position [[position]];
+  half4 tint;
+};
+
+// Blur a coarse strip at each source edge and interpolate its colors across
+// the margin. The number of samples is independent of the drawable size.
+vertex EdgeVertex edge_vertex(
+    uint vertex_id [[vertex_id]], uint side [[instance_id]],
+    texture2d<float> luma [[texture(0)]], texture2d<float> chroma [[texture(1)]],
+    constant Nv12Color& color [[buffer(0)]], constant float4& layout [[buffer(1)]]) {
+  constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+  constexpr float weights[] = {1, 8, 28, 56, 70, 56, 28, 8, 1};
+  const bool horizontal = layout.y > 0;
+  const float step = layout.z;
+  const float along = float(vertex_id / 2) * step;
+  const float inner = float(vertex_id % 2);
+  const float inset = horizontal ? layout.y : layout.x;
+  const float across = side ? 1 - inner * inset : inner * inset;
+  const float2 position = horizontal ? float2(along, across) : float2(across, along);
+  float3 yuv = 0;
+  for (int j = 0; j < 9; ++j) {
+    const float depth = (j + 0.5) * step * 0.5;
+    for (int i = 0; i < 9; ++i) {
+      float2 p = float2(along + (i - 4) * step, side ? 1 - depth : depth);
+      if (!horizontal) p = p.yx;
+      const float weight = weights[i] * weights[j] / 65536.0;
+      yuv += weight * float3(luma.sample(s, p, level(0)).r, chroma.sample(s, p, level(0)).rg);
+    }
   }
-  const float3 rgb = color.bt709
-      ? float3(y + 1.5748 * uv.y, y - .187324 * uv.x - .468124 * uv.y, y + 1.8556 * uv.x)
-      : float3(y + 1.402 * uv.y, y - .344136 * uv.x - .714136 * uv.y, y + 1.772 * uv.x);
-  return half4(half3(saturate(rgb)), 1.0h);
+  EdgeVertex out;
+  out.position = float4(position * float2(2, -2) + float2(-1, 1), 0, 1);
+  out.tint = nv12_rgb(yuv.x, yuv.yz, color);
+  out.tint.rgb *= inner ? 0.48h : 0.32h;
+  return out;
+}
+
+fragment half4 edge_fragment(EdgeVertex in [[stage_in]]) {
+  return in.tint;
 }
 )metal";
 }
 
 }  // namespace
 
+MacTabHit MacDisplayTabHit(void* slint_view, int x, int y, float tab_height) {
+  NSWindow* window = ((__bridge NSView*)slint_view).window;
+  if (!window.isVisible || window.isMiniaturized || !NSScreen.screens.count) return MacTabHit::Outside;
+  NSPoint point = NSMakePoint(x, NSMaxY(NSScreen.screens.firstObject.frame) - y);
+  if (!NSPointInRect(point, window.frame)) return MacTabHit::Outside;
+  // In fullscreen AppKit may move the tab strip to a separate toolbar window.
+  NSInteger top = [NSWindow windowNumberAtPoint:point belowWindowWithWindowNumber:0];
+  for (NSTitlebarAccessoryViewController* controller in window.titlebarAccessoryViewControllers) {
+    NSWindow* owner = controller.view.window;
+    if (owner && owner != window && owner.windowNumber == top) return MacTabHit::Titlebar;
+  }
+  if (top != window.windowNumber) return MacTabHit::Outside;
+  NSRect content = [window convertRectToScreen:window.contentLayoutRect];
+  return point.y >= NSMaxY(content) - tab_height ? MacTabHit::Titlebar : MacTabHit::Content;
+}
+
 bool ConfigureDetachedDisplayTab(void* slint_view, const std::string& label,
-                                 const std::string& full_name, const std::string& fullscreen_label) {
+                                 const std::string& full_name, const std::string& fullscreen_label,
+                                 MacTabPointer pointer) {
   @autoreleasepool {
     NSWindow* window = ((__bridge NSView*)slint_view).window;
     if (!window.contentView.superview || !(window.styleMask & NSWindowStyleMaskTitled)) return false;
@@ -948,7 +1103,8 @@ bool ConfigureDetachedDisplayTab(void* slint_view, const std::string& label,
       ConfigureStreamWindowChrome(window);
       title = static_cast<CrossDeskStreamTitleView*>(InstallStreamTitlebar(window).view);
     }
-    [title setDisplays:{label} fullNames:{full_name} selected:0 canOpen:NO openLabel:{} openHelp:{} activate:{}];
+    [title setDisplays:{label} fullNames:{full_name} selected:0 canOpen:NO openLabel:{} openHelp:{}
+              activate:{} pointer:std::move(pointer)];
     [title addDetachedFullscreenButton:[NSString stringWithUTF8String:fullscreen_label.c_str()]];
     return true;
   }
@@ -962,6 +1118,7 @@ struct MacMetalVideoRenderer::Impl {
   id<MTLDevice> device = nil;
   id<MTLCommandQueue> command_queue = nil;
   id<MTLRenderPipelineState> pipeline = nil;
+  id<MTLRenderPipelineState> edge_pipeline = nil;
   CVMetalTextureCacheRef texture_cache = nullptr;
   std::shared_ptr<SharedFrameState> frames =
       std::make_shared<SharedFrameState>();
@@ -1051,6 +1208,14 @@ struct MacMetalVideoRenderer::Impl {
         const char* message = pipeline_error.localizedDescription.UTF8String;
         LOG_ERROR("Metal NV12 pipeline creation failed: {}",
                   message ? message : "unknown error");
+        return;
+      }
+      descriptor.label = @"CrossDesk fullscreen margins";
+      descriptor.vertexFunction = [library newFunctionWithName:@"edge_vertex"];
+      descriptor.fragmentFunction = [library newFunctionWithName:@"edge_fragment"];
+      edge_pipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:&pipeline_error];
+      if (!edge_pipeline) {
+        LOG_WARN("Metal fullscreen background unavailable: {}", pipeline_error.localizedDescription.UTF8String);
       }
     }
   }
@@ -1539,13 +1704,14 @@ bool MacMetalVideoRenderer::Attach(void* opaque_slint_view,
         [video.trailingAnchor constraintEqualToAnchor:requested_view.trailingAnchor],
     ]];
 
+    const auto surface_dirty_flag = impl_->native_surface_needs_redraw;
+    void (^invalidateSurface)(void) = ^{
+      surface_dirty_flag->store(true, std::memory_order_release);
+    };
     if (main_window) {
       impl_->title_accessory_controller = InstallStreamTitlebar(window);
       auto* title_view = static_cast<CrossDeskStreamTitleView*>(impl_->title_accessory_controller.view);
-      const auto surface_dirty_flag = impl_->native_surface_needs_redraw;
-      title_view.surfaceInvalidationHandler = ^{
-        surface_dirty_flag->store(true, std::memory_order_release);
-      };
+      title_view.surfaceInvalidationHandler = invalidateSurface;
       title_view.resizeVideoHandler = ^(NSWindow* resized_window) {
         // Native zoom runs a nested AppKit loop. Resize notifications continue
         // while the usual main-queue wakeup for a decoded frame is waiting.
@@ -1554,6 +1720,10 @@ bool MacMetalVideoRenderer::Attach(void* opaque_slint_view,
         const CGSize size = impl_->metal_layer.drawableSize;
         DrawFrame(impl_->rendered_stream, size.width, size.height, false);
       };
+    } else {
+      // Detached windows own their title accessory separately. Refit a cached
+      // frame on fullscreen changes even when the remote desktop is idle.
+      impl_->video_view.viewportChanged = invalidateSurface;
     }
     impl_->RestoreVideoViewOrder();
     impl_->UpdateVideoGeometry(0.0);
@@ -1575,10 +1745,15 @@ void MacMetalVideoRenderer::SetDisplayTabs(const std::vector<std::string>& label
                                            const std::vector<std::string>& full_names, int selected,
                                            bool can_open, const std::string& open_label,
                                            const std::string& open_help,
-                                           std::function<void(int, bool)> activate) {
+                                           std::function<void(int, bool)> activate, MacTabPointer pointer) {
   auto* title = static_cast<CrossDeskStreamTitleView*>(impl_->title_accessory_controller.view);
   [title setDisplays:labels fullNames:full_names selected:selected canOpen:can_open openLabel:open_label
-            openHelp:open_help activate:std::move(activate)];
+            openHelp:open_help activate:std::move(activate) pointer:std::move(pointer)];
+}
+
+void MacMetalVideoRenderer::SetCreateDisplayButton(const std::string& label, std::function<void()> create) {
+  auto* title = static_cast<CrossDeskStreamTitleView*>(impl_->title_accessory_controller.view);
+  [title setCreateDisplayLabel:[NSString stringWithUTF8String:label.c_str()] action:std::move(create)];
 }
 
 void MacMetalVideoRenderer::SetSelectedDisplayTab(int selected) {
@@ -1685,20 +1860,20 @@ MacMetalVideoRenderer::RenderOutcome MacMetalVideoRenderer::DrawFrame(
       }
     }
 
-    // Keep letterboxing in the compositor. It can scale the last presented
-    // image with the window even while the remote desktop is idle.
+    // During Space transitions the compositor must be able to refit the last
+    // video frame as the window changes aspect. Add margins only at rest.
+    void* view = (__bridge void*)impl_->slint_view;
+    const bool transitioning = IsStreamWindowFullscreenTransitioning(view);
+    const bool backdrop = impl_->edge_pipeline && !transitioning && IsStreamWindowFullscreen(view);
+    const auto layout = MacVideoRaster(source_width, source_height, raster_width, raster_height, backdrop);
     if (source_width > 0 && source_height > 0) {
-      const CGFloat scale = std::min<CGFloat>({1, raster_width / source_width,
-                                               raster_height / source_height});
-      const CGSize size = CGSizeMake(std::max<CGFloat>(1, std::round(source_width * scale)),
-                                     std::max<CGFloat>(1, std::round(source_height * scale)));
+      const CGSize size = CGSizeMake(layout.width + 2 * layout.inset_x, layout.height + 2 * layout.inset_y);
       if (!CGSizeEqualToSize(impl_->metal_layer.drawableSize, size))
         impl_->metal_layer.drawableSize = size;
     }
     double drawable_wait_ms = 0;
     id<CAMetalDrawable> drawable = nil;
-    if (impl_->drawable_request ||
-        IsStreamWindowFullscreenTransitioning((__bridge void*)impl_->slint_view)) {
+    if (impl_->drawable_request || transitioning) {
       drawable = impl_->TakeRequestedDrawable(drawable_wait_ms);
       if (!drawable) return {RenderResult::idle};
     } else {
@@ -1796,6 +1971,20 @@ MacMetalVideoRenderer::RenderOutcome MacMetalVideoRenderer::DrawFrame(
     const double enlargement = std::min(raster_width / y_texture.width,
                                         raster_height / y_texture.height);
     color.detail = 0.18f * std::clamp((enlargement - 1.0) * 4.0, 0.0, 1.0);
+    if (layout.HasBars()) {
+      const float margins[4] = {float(layout.inset_x) / drawable.texture.width,
+                                float(layout.inset_y) / drawable.texture.height,
+                                1.0f / kBackdropSegments, 0};
+      [encoder setRenderPipelineState:impl_->edge_pipeline];
+      [encoder setVertexBytes:&color length:sizeof(color) atIndex:0];
+      [encoder setVertexBytes:margins length:sizeof(margins) atIndex:1];
+      [encoder setVertexTexture:y_texture atIndex:0];
+      [encoder setVertexTexture:uv_texture atIndex:1];
+      [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0
+                 vertexCount:2 * (kBackdropSegments + 1) instanceCount:2];
+      [encoder setViewport:MTLViewport{double(layout.inset_x), double(layout.inset_y),
+                                       double(layout.width), double(layout.height), 0, 1}];
+    }
     [encoder setRenderPipelineState:impl_->pipeline];
     [encoder setFragmentBytes:&color length:sizeof(color) atIndex:0];
     [encoder setFragmentTexture:y_texture atIndex:0];

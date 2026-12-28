@@ -11,10 +11,12 @@ final class LocalizationKeys {
         IDS.put("跟随系统主题", R.string.text_484092c739e4a3f9);
         IDS.put("亮色", R.string.text_300cb577254eaa90);
         IDS.put("暗色", R.string.text_29edc1452effafa6);
+        IDS.put("使用摄像头挖孔区域", R.string.text_2613ef239f44ce59);
         IDS.put("切换应用时进入画中画", R.string.text_001b6984b9c4a055);
         IDS.put("实体按键替代", R.string.text_6d6d42a095b85441);
         IDS.put("右 Ctrl → 远端 Win", R.string.text_176b1211c8266faa);
         IDS.put("Alt+Caps Lock → 远端 Alt+Tab", R.string.text_24e36f654faffb9c);
+        IDS.put("鼠标返回键 → 远端右键", R.string.text_50d535f74dfbb0a6);
         IDS.put("仅在前台远控时替代应用收到的实体按键，不拦截系统保留键。本机 Caps Lock 状态仍可能改变。", R.string.text_b0fe210aea1da5ec);
         IDS.put(" · 已完成", R.string.text_58b6df1059088699);
         IDS.put(" 传输失败", R.string.text_53af552fb3af7f6e);
@@ -64,7 +66,7 @@ final class LocalizationKeys {
         IDS.put("刷新公告", R.string.text_33e7584cd5c252d7);
         IDS.put("剪贴板", R.string.text_8c10e2c1728ddf8e);
         IDS.put("双向自动同步文本剪贴板", R.string.text_942ec7468150ec6c);
-        IDS.put("仅本次会话。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。", R.string.text_90d6c18906df36df);
+        IDS.put("默认开启。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。", R.string.text_1c05562d6aaf79e2);
         IDS.put("剪贴板中没有文本", R.string.text_517405bc78cc0f2f);
         IDS.put("加载中…", R.string.text_4927a53bcc886afb);
         IDS.put("加载更多", R.string.text_af90a08fec8ee28d);
@@ -347,8 +349,10 @@ final class LocalizationKeys {
         IDS.put("，已保存密码", R.string.text_ba9a792d063a8c86);
         IDS.put("，接收 ", R.string.text_f4c1f9d7896760a7);
         IDS.put("，点击重试", R.string.text_42237b5ec70c26f3);
+        IDS.put("跟随本机屏幕", R.string.text_921c2bb28de554c2);
         IDS.put("被控端分辨率", R.string.text_59c9dca5568a6cd3);
         IDS.put("设备不支持", R.string.text_36e0073276c0e39f);
+        IDS.put("屏幕尺寸自适应调整中", R.string.text_5bea496f18071b39);
         IDS.put("等待电脑端确认…", R.string.text_7b3440ad0f81b811);
         IDS.put("将配对信息添加到被控端的可信设备列表，并核对指纹。", R.string.text_728ea431051d269e);
         IDS.put("本机配对信息", R.string.text_56a998ff5c730e20);
@@ -475,6 +479,7 @@ final class LocalizationKeys {
         IDS.put("轻点选中，双指缩放，再点编辑", R.string.text_ad676972388dd903);
         IDS.put("调整大小", R.string.text_ca7c055606bf477e);
         IDS.put("原生触控", R.string.text_755651185711f539);
+        IDS.put("点击输入框自动弹出键盘", R.string.text_17995f1b5a0ccc59);
         IDS.put("显示", R.string.text_4e1449e7d5e50593);
         IDS.put("隐藏", R.string.text_145219e726b87790);
         IDS.put("控制模式", R.string.text_f803a49c79d910de);
@@ -560,6 +565,14 @@ final class LocalizationKeys {
         IDS.put("更新包校验失败。请从官网下载安装。", R.string.text_c25686ae83767293);
         IDS.put("请允许 CrossDesk 安装未知应用，然后返回重试。", R.string.text_64cd6fc7a7333370);
         IDS.put("更新未完成，可重试或手动安装。", R.string.text_d1e5056462f19dab);
+        IDS.put("远程开机", R.string.text_5e57c58892b37c70);
+        IDS.put("唤醒代理 ID（留空则本地发送）", R.string.text_7d878a6fc612d77a);
+        IDS.put("正在发送唤醒请求…", R.string.text_17838e237721df39);
+        IDS.put("已发送唤醒包，等待设备上线…", R.string.text_9bc3c1143dd852ec);
+        IDS.put("无法发送，请检查网卡和所在子网。", R.string.text_77a4d15fc89ecd6b);
+        IDS.put("代理不可用，请检查授权和服务端版本。", R.string.text_be900ccc5305eefc);
+        IDS.put("等待超时，请检查电源和网络唤醒设置。", R.string.text_3b998d095d2dcfc7);
+        IDS.put("请检查 MAC、IPv4 和设备 ID。", R.string.text_583d7fd572a7b5b3);
     }
     private LocalizationKeys() {}
 }

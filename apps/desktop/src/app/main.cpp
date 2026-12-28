@@ -25,7 +25,7 @@
 #include "platform/windows/gui/runtime/vb_cable_setup.h"
 #include "platform/windows/runtime_daemon.h"
 #include "platform/windows/service/autostart_control.h"
-#include "platform/windows/virtual_display/usbmmidd_virtual_display.h"
+#include "platform/windows/virtual_display/vdd_display.h"
 #include "service_host.h"
 #include "service_lifetime.h"
 #include "shutdown_order.h"
@@ -51,10 +51,14 @@
 #ifdef __linux__
 #include <unistd.h>
 
+#include <chrono>
+#include <thread>
+
 #include "SimpleIni.h"
 #include "platform/linux/headless/headless_console.h"
 #include "platform/linux/headless/headless_session.h"
 #include "platform/linux/privacy/privacy_guard.h"
+#include "platform/linux/virtual_display/evdi_display.h"
 #include "platform/linux/runtime_daemon.h"
 #include "platform/linux/x11_greeter.h"
 #endif
@@ -258,9 +262,24 @@ static bool HasArgument(int argc, char* argv[], const char* argument) {
 
 static crossdesk::platform::InstanceResult AcquireInstance(
     crossdesk::platform::SingleInstanceGuard& guard,
-    crossdesk::platform::InstanceRole role) {
+    crossdesk::platform::InstanceRole role, bool login_launch = false) {
   std::string error;
-  const auto result = guard.TryAcquire(role, error);
+  auto result = guard.TryAcquire(role, error);
+#ifdef __linux__
+  // We already own the launcher lock. The X11 login service can still
+  // briefly own the client lock while it snapshots this user's settings.
+  if (login_launch && role == crossdesk::platform::InstanceRole::kClient) {
+    using namespace std::chrono_literals;
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (result == crossdesk::platform::InstanceResult::kAlreadyRunning &&
+           std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(50ms);
+      result = guard.TryAcquire(role, error);
+    }
+  }
+#else
+  (void)login_launch;
+#endif
   if (result == crossdesk::platform::InstanceResult::kAlreadyRunning) {
     std::cerr << "CrossDesk is already running for this user.\n";
   } else if (result == crossdesk::platform::InstanceResult::kError) {
@@ -436,6 +455,8 @@ int main(int argc, char* argv[]) {
       std::strcmp(argv[1], crossdesk::platform::kLinuxDaemonArgument) == 0) {
     return crossdesk::platform::RunLinuxRuntimeDaemon(argc, argv);
   }
+  if (argc == 2 && std::strcmp(argv[1], crossdesk::kEvdiGuardArgument) == 0)
+    return crossdesk::RunEvdiGuard();
   if (argc == 2 &&
       std::strcmp(argv[1], crossdesk::kLinuxPrivacyGuardArgument) == 0) {
     return crossdesk::RunLinuxPrivacyGuard();
@@ -490,6 +511,7 @@ int main(int argc, char* argv[]) {
   }
   // Installer maintenance must not start the GUI or the process supervisor.
   if (argc == 2 && (std::strcmp(argv[1], "--install-display-driver") == 0 ||
+                    std::strcmp(argv[1], "--uninstall-display-driver") == 0 ||
                     std::strcmp(argv[1], "--install-audio-driver") == 0)) {
     if (!crossdesk::IsAdministratorProcess()) return ERROR_ELEVATION_REQUIRED;
     crossdesk::PathManager paths("CrossDesk");
@@ -497,7 +519,9 @@ int main(int argc, char* argv[]) {
     if (std::strcmp(argv[1], "--install-audio-driver") == 0)
       return static_cast<int>(crossdesk::InstallVbCableDriver());
     std::string error;
-    const auto result = crossdesk::InstallUsbmmiddDriver(crossdesk::LocateUsbmmiddPackage(), &error);
+    const auto result = std::strcmp(argv[1], "--uninstall-display-driver") == 0
+                            ? crossdesk::UninstallVddDriver(&error)
+                            : crossdesk::InstallVddDriver(&error);
     if (!error.empty()) crossdesk::get_logger()->warn("Virtual display driver setup: {}", error);
     return static_cast<int>(result);
   }
@@ -567,7 +591,7 @@ int main(int argc, char* argv[]) {
     if (result != InstanceResult::kAcquired)
       return ExitForExistingInstance(result, !login_launch);
   }
-  const auto result = AcquireInstance(client_instance, InstanceRole::kClient);
+  const auto result = AcquireInstance(client_instance, InstanceRole::kClient, login_launch && !child);
   if (result != InstanceResult::kAcquired)
     return ExitForExistingInstance(result, !child && !login_launch);
 

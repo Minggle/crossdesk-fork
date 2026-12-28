@@ -8,6 +8,7 @@
 #define _WINDOWS_THREAD_DPI_H_
 
 #include <Windows.h>
+#include <shellscalingapi.h>
 
 namespace crossdesk {
 
@@ -40,6 +41,23 @@ class ScopedWindowsPhysicalCoordinates {
   SetContext setter_ = nullptr;
   DPI_AWARENESS_CONTEXT previous_ = nullptr;
 };
+
+inline float WindowsDisplayScaleAt(POINT point, const wchar_t* device = nullptr,
+                                   float fallback = 1.0f) {
+  ScopedWindowsPhysicalCoordinates physical;
+  const auto monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONULL);
+  if (!monitor) return fallback;
+  if (device) {
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(monitor, &info) || lstrcmpiW(info.szDevice, device) != 0)
+      return fallback;
+  }
+  UINT dpi_x = 0, dpi_y = 0;
+  if (SUCCEEDED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y)) && dpi_x)
+    return float(dpi_x) / USER_DEFAULT_SCREEN_DPI;
+  return fallback;
+}
 
 inline UINT PrivacyWindowDpi(HWND hwnd) {
   using GetDpi = UINT(WINAPI*)(HWND);

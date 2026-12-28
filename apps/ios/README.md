@@ -40,6 +40,12 @@ Open **Settings → This device’s pairing info** to view the fingerprint and c
 
 The controller responds to the shared Ed25519 challenge protocol. Its signing seed is stored in a separate, non-synchronizing, device-only Keychain item, never in caches, logs or the exported pairing information. Restarting, clearing caches and changing signaling servers or login IDs preserve the same key. An unavailable, corrupt or unexpectedly missing identity fails initialization instead of silently generating a replacement. A new installation on another device needs its own pairing.
 
+## Wake on LAN
+
+Open **Recent connections → … → Wake on LAN**. The [Windows wake guide](../../docs/USER_GUIDE_EN.md#wake-on-lan) covers adapter sharing, relay authorization and reconnecting. A paired desktop relay works with the usual iOS signing configuration.
+
+For local UDP broadcast on a physical device, enable the [multicast entitlement](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) for the App ID and use a provisioning profile that includes it. Set **Code Signing Entitlements** to `CrossDeskMobile/WakeOnLAN.entitlements` on the app target, or append `CODE_SIGN_ENTITLEMENTS=CrossDeskMobile/WakeOnLAN.entitlements` to the signed device build command. If using an existing entitlement file, merge the multicast key into it. The default build leaves this restricted entitlement off. Allow Local Network access when prompted.
+
 ## Unlock Windows when connecting
 
 Select **Remember password** for the connection. When the remote Windows desktop is locked, enter the Windows account password and select **Sign in automatically next time**. After Windows accepts it, the app saves the password in a separate device-only Keychain item. Future foreground connections can unlock the same device and account automatically. [PIN, passwordless accounts and removal](../../docs/USER_GUIDE_EN.md#unlock-windows-when-connecting)
@@ -168,7 +174,7 @@ scheme. To build from the command line:
 xcodebuild -project apps/ios/CrossDeskMobile.xcodeproj \
   -scheme CrossDeskMobile -configuration Debug \
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
 ```
 
 Keep signing enabled for simulator runs. Xcode uses a local ad-hoc signature
@@ -679,9 +685,10 @@ a data-channel problem:
    P2P/TURN mode, and the actual SRTP encryption state. Scroll the panel in
    either orientation to see all metrics.
 2. **Audio:** play continuous sound on the remote computer, then toggle the
-   speaker button. Audio is Opus-decoded by MiniRTC and played as 48 kHz mono
-   16-bit PCM through `AVAudioEngine`.
-3. **Clipboard.** Open **Clipboard** in the floating menu and enable **Auto-sync clipboard text both ways** for this session. Copy text in another app, return to CrossDesk, allow pasting if prompted and paste on the remote computer. Copy there while CrossDesk is active to paste in a local app. Sync starts with the next copy and turns off in **View only** or on disconnect. For manual transfer, type text or tap **Paste from this device**, then **Send text**. Focus the destination and tap **Paste to remote**. Tap **Copy to this device** to use received text locally. Each transfer supports up to 128 KiB of UTF-8 text.
+   speaker button. Audio is Opus-decoded by MiniRTC and played as 48 kHz stereo
+   16-bit PCM through `AVAudioEngine`. CrossDesk remembers your mute setting
+   and the floating button’s docking side and relative height across sessions.
+3. **Clipboard.** **Auto-sync clipboard text both ways** is on by default. You can turn it off in **Settings → Clipboard** or in **Clipboard** in the floating menu. CrossDesk remembers your choice. Sync starts with the next copy after connecting or leaving **View only**. Copy text in another app, return to CrossDesk, allow pasting if prompted and paste on the remote computer. Copy there while CrossDesk is active to paste in a local app. For manual transfer, type text or tap **Paste from this device**, then **Send text**. Focus the destination and tap **Paste to remote**. Tap **Copy to this device** to use received text locally. Each transfer supports up to 128 KiB of UTF-8 text.
 4. **Displays:** open the display menu, switch every listed monitor, and check
    that the selected monitor appears and the displayed resolution updates
    after a new key frame.

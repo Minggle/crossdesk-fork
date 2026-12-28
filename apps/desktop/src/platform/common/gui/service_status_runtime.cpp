@@ -20,18 +20,25 @@ void GuiRuntime::ResetRemoteServiceStatus(RemoteSession& props) {
   }
   std::lock_guard lock(props.remote_version_mutex_);
   props.remote_service_available_.reset();
+  props.remote_elevated_input_blocked_ = false;
 }
 
 void GuiRuntime::ApplyRemoteServiceStatus(RemoteSession& props,
                                           const ServiceStatus& status) {
+  const std::string stage = status.interactive_stage;
+  const bool blocked = stage == "lock-screen" || stage == "credential-ui" ||
+                       stage == "secure-desktop";
   {
     std::lock_guard lock(props.privacy_status_mutex_);
-    const std::string stage = status.interactive_stage;
-    props.privacy_desktop_available_ = stage != "lock-screen" &&
-        stage != "credential-ui" && stage != "secure-desktop";
+    props.privacy_desktop_available_ = !blocked;
+  }
+  if (blocked || stage == "user-desktop") {
+    std::lock_guard lock(props.display_resolution_mutex_);
+    props.display_resolution_.SetDesktopAvailable(!blocked);
   }
   std::lock_guard lock(props.remote_version_mutex_);
   props.remote_service_available_ = status.available;
+  props.remote_elevated_input_blocked_ = !status.available && status.elevated_input_blocked;
 }
 
 #if !defined(_WIN32)

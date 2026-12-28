@@ -65,11 +65,11 @@ Enter commands in that terminal while CrossDesk is running:
 
 The menu shares the GUI's `config.ini`. Each valid change is saved immediately. Use `cancel` to discard the value being edited. Console status, menus, password prompts and help use the selected interface language. All languages use the same commands.
 
-Choose `h264`, `h265`, or `av1`. The default, `h265`, prefers H.265 when both peers support hardware HEVC and falls back to H.264 otherwise. Select `h264` to use H.264 exclusively. Upgrading maps the combined H.264/H.265 setting to `h265` and preserves AV1. Existing commands using `h264/h265` still select `h265`. H.264 prefers hardware codecs and falls back to software if hardware is unavailable or initialization fails. CUDA-enabled Linux x86-64 builds probe NVENC and NVDEC independently for AV1. SVT-AV1 handles encoding and dav1d handles decoding when the corresponding hardware is unavailable. There is no separate hardware acceleration switch, and the legacy `hardware_video_codec` setting is removed automatically.
+Choose `h264`, `h265`, or `av1`. The default, `h265`, prefers H.265 when both peers support hardware HEVC and falls back to H.264 otherwise. Select `h264` to use H.264 exclusively. Upgrading maps the combined H.264/H.265 setting to `h265` and preserves AV1. Existing commands using `h264/h265` still select `h265`. Linux checks VA-API first for H.264 and H.265 encoding and decoding. CUDA builds then try NVENC or NVDEC. H.264 can also fall back to OpenH264. CUDA-enabled Linux x86-64 builds probe NVENC and NVDEC independently for AV1. SVT-AV1 handles encoding and dav1d handles decoding when the corresponding hardware is unavailable. There is no separate hardware acceleration switch, and the legacy `hardware_video_codec` setting is removed automatically.
 
 | Key | Values / format | When applied |
 | --- | --- | --- |
-| `language` | `system` / `zh-CN` / `en-US` / `ru-RU` / `zh-Hant` / `ja` / `ko` / `de` / `fr` / `es` / `pt-BR` / `tr` / `he` / `vi` | Applies immediately to the console and GUI and persists after restart |
+| `language` | `system` / `zh-CN` / `en-US` / `ru-RU` / `zh-Hant` / `ja` / `ko` / `de` / `fr` / `es` / `pt-BR` / `tr` / `he` / `vi` / `ar` | Applies immediately to the console and GUI and persists after restart |
 | `codec` | `h264` / `h265` / `av1` | Reconnect after saving |
 | `turn` | `off` / `auto` / `udp` / `tcp` / `relay` | Applies to the next connection. `udp` and `tcp` force the specified relay protocol. `relay` uses only relays provided by the server. |
 | `network_proxy` | `http://proxy:8080`, `socks5://proxy:1080`, `system`, or `off` | Routes ID signaling and the TCP relay for remote sessions through the selected proxy |
@@ -118,7 +118,9 @@ sudo apt install xvfb xfce4 dbus
 crossdesk --headless-size 1920x1080 --headless-session startxfce4
 ```
 
-The default size is 1920×1080; dimensions must be even, between 320 and 8192. `--headless-session` accepts an executable name or path and runs it under a private `dbus-run-session`. Use an executable script ending in `exec` if arguments are required.
+With **Video settings → Resolution → Match window**, CrossDesk can temporarily resize its private Xvfb desktop to the video area. `--headless-size` sets both the initial size and the upper limit. For example, with a 1920×1080 limit, a 1366×758 video area matches exactly and a 2160×1440 area scales down to 1620×1080. The desktop returns to its original resolution when the last controller disconnects.
+
+The default size is 1920×1080. Dimensions must be even, between 320 and 8192. `--headless-session` accepts an executable name or path and runs it under a private `dbus-run-session`. Use an executable script ending in `exec` if arguments are required.
 
 For capture debugging, explicitly request a bare display:
 
