@@ -56,7 +56,7 @@ jobs:
   build-macos-arm64:
     name: Build macOS (arm64 / Apple Silicon)
     needs: prepare-version
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       VERSION_NUM: ${{ needs.prepare-version.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -71,9 +71,9 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.xmake/packages
-          key: "${{ runner.os }}-xmake-deps-arm-macos15-min13-${{ github.run_id }}"
+          key: "${{ runner.os }}-xmake-deps-arm-macos26-min13-${{ github.run_id }}"
           restore-keys: |
-            ${{ runner.os }}-xmake-deps-arm-macos15-min13-
+            ${{ runner.os }}-xmake-deps-arm-macos26-min13-
 
       - name: Checkout code
         uses: actions/checkout@v5
@@ -238,23 +238,8 @@ jobs:
       - name: Package Portable
         shell: pwsh
         run: |
-          $buildDir = "${{ github.workspace }}\build\windows\x64\release"
-          $portableDir = "${{ github.workspace }}\portable"
-          New-Item -ItemType Directory -Force -Path $portableDir
-          $portableFiles = @(
-            @("crossdesk.exe", "CrossDesk.exe"),
-            @("crossdesk_service.exe", "crossdesk_service.exe"),
-            @("crossdesk_session_helper.exe", "crossdesk_session_helper.exe"),
-            @("crossdesk_privacy_cursor_helper.exe", "crossdesk_privacy_cursor_helper.exe"),
-            @("crossdesk_privacy_window.dll", "crossdesk_privacy_window.dll"),
-            @("slint_cpp.dll", "slint_cpp.dll")
-          )
-          foreach ($file in $portableFiles) {
-            Copy-Item (Join-Path $buildDir $file[0]) (Join-Path $portableDir $file[1]) -Force
-          }
-          Copy-Item (Join-Path $buildDir "*.dll") $portableDir -Force
-          Copy-Item (Join-Path $buildDir "usbmmidd_v2") (Join-Path $portableDir "usbmmidd_v2") -Recurse -Force
-          Compress-Archive -Path "$portableDir\*" -DestinationPath "${{ github.workspace }}\crossdesk-win-x64-portable-${{ env.VERSION_NUM }}.zip"
+          & "${{ github.workspace }}\apps\desktop\scripts\windows\pkg.ps1" -Version $env:VERSION_NUM -Arch x64 -Portable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows x64 installer
         uses: actions/upload-artifact@v6
@@ -262,5 +247,5 @@ jobs:
           name: crossdesk-custom-win-x64-${{ env.VERSION_NUM }}
           path: |
             ${{ github.workspace }}/apps/desktop/scripts/windows/crossdesk-win-x64-${{ env.VERSION_NUM }}.exe
-            ${{ github.workspace }}/crossdesk-win-x64-portable-${{ env.VERSION_NUM }}.zip
+            ${{ github.workspace }}/apps/desktop/scripts/windows/crossdesk-win-x64-portable-${{ env.VERSION_NUM }}.zip
           if-no-files-found: error
